@@ -99,10 +99,19 @@ def choose_mode(s):
     return "full" if (date.today() - last).days >= int(s["full_refresh_days"]) else "incremental"
 
 
+_RECENT = {}
+
+
 def progress(label, done, total, started):
-    """'awards: 2,300 of 9,120 (about 4 min left)'"""
+    """'awards: 2,300 of 9,120 (about 4 min left)'. The estimate uses the speed since the last
+    report, so a computer that slept for the night doesn't make it say "3,000 minutes"."""
     if total:
-        rate = (time.time() - started) / max(done, 1)
+        now = time.time()
+        t0, n0 = _RECENT.get(label, (started, 0))
+        if done <= n0 or now - t0 > 600:          # new run, or a long pause (sleep): use the whole run
+            t0, n0 = started, 0
+        rate = (now - t0) / max(done - n0, 1)
+        _RECENT[label] = (now, done)
         left = max(total - done, 0) * rate / 60
         log.info("%s: %s of %s (about %d min left)", label, f"{done:,}", f"{total:,}", round(left))
     else:

@@ -380,3 +380,29 @@ svg.focus .bump.on { opacity: 1; }
   #strip circle, #strip svg, .map .tile rect, .bump .bump-line { transition: none; }
 }
 .map-top .hb { grid-template-columns: minmax(0, 9em) minmax(0, 1fr); }
+
+/* ------------------------------------------------------------------ find buyers */
+.buyers-filters input[type="text"] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+#b-out { transition: opacity .25s ease; }
+#b-out.loading { opacity: .45; pointer-events: none; }
+.b-offices .hb { grid-template-columns: minmax(0, 19em) minmax(0, 1fr); padding: 4px 0; }
+.b-offices .hb .lab { white-space: normal; }
+.b-offices .hb .lab small { white-space: normal; line-height: 1.3; }
+.block { display: block; }
+.dl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 20px; }
+.dl-row .btn { text-decoration: none; color: inherit; }
+@media (max-width: 720px) { .b-offices .hb { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+@media (prefers-reduced-motion: reduce) { #b-out { transition: none; } }
+[hidden] { display: none !important; }
+.small-btn { margin-top: 10px; font-size: .88rem; padding: 4px 12px; }
+
+/* how it's built */
+.howbuilt { margin-top: 32px; }
+.howbuilt h3 { margin-bottom: 12px; }
+.howbuilt ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; counter-reset: s; }
+.howbuilt li { position: relative; padding: 14px 18px 0 0; border-top: 3px solid var(--s4); font-size: .92rem; color: var(--muted); }
+.howbuilt li + li { padding-left: 18px; }
+.howbuilt li + li::before { content: ""; position: absolute; left: -7px; top: -9px; width: 12px; height: 12px; border-radius: 50%;
+                            background: var(--surface); border: 3px solid var(--s4); }
+.howbuilt b { display: block; color: var(--ink); font-size: 1rem; margin-bottom: 4px; }
+@media (max-width: 760px) { .howbuilt ol { grid-template-columns: 1fr 1fr; gap: 18px 0; } }

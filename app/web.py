@@ -1,14 +1,17 @@
 """Flask web app: dashboard, JSON API and a small admin page."""
+import csv
 import hmac
+import io
 import json
 import logging
 from datetime import date, datetime
 from decimal import Decimal
 
-from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, session, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 from flask.json.provider import DefaultJSONProvider
 
-from . import config, db, queries as Q
+from . import config, db, prospects as P, queries as Q
 from . import usaspending as api
 
 log = logging.getLogger("web")
@@ -78,6 +81,7 @@ def live_lookup(name):
 
 def create_app():
     app = Flask(__name__)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)   # behind Caddy: keep https in links
     app.json = JSONProvider(app)
     app.secret_key = (config.ADMIN_TOKEN or "dev-only-not-secret") + "-session"
 
@@ -167,6 +171,52 @@ def create_app():
     @app.get("/api/kits")
     def api_kits():
         return jsonify(Q.kits())
+
+    def prospect_args():
+        family = request.args.get("family", "")
+        codes = None
+        if family not in P.FAMILIES:
+            family = ""
+            codes = P.parse_codes(request.args.get("codes", ""))
+            if not codes:
+                abort(400, "Choose a product group, or enter up to 8 four-digit product codes such as 5180.")
+        st = request.args.get("state", "").upper()
+        if st and st not in Q.STATES:
+            abort(400, "unknown state")
+        months = int(request.args.get("months", 12)) if request.args.get("months") in ("12", "36") else 12
+        return {"family": family, "codes": codes, "state": st, "months": months}
+
+    @app.get("/api/prospect-families")
+    def api_prospect_families():
+        return jsonify({"families": [{"key": k, "label": v[0], "codes": v[1], "blurb": v[2]} for k, v in P.FAMILIES.items()],
+                        "states": sorted(Q.STATES.items(), key=lambda kv: kv[1])})
+
+    @app.get("/api/prospects")
+    def api_prospects():
+        try:
+            return jsonify(P.search(**prospect_args()))
+        except api.ApiError as exc:
+            log.warning("prospects: %s", exc)
+            return jsonify({"error": "USAspending didn't answer in time. Try again in a minute."}), 503
+
+    @app.get("/api/prospects.csv")
+    def api_prospects_csv():
+        kind = "offices" if request.args.get("kind") == "offices" else "contracts"
+        a = prospect_args()
+        try:
+            payload = P.search(**a)
+        except api.ApiError:
+            abort(503, "USAspending didn't answer in time. Try again in a minute.")
+        header, rows = P.csv_rows(payload, kind)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(header)
+        for r in rows:
+            # a cell starting with = + - @ would run as a formula in Excel
+            w.writerow(["'" + v if isinstance(v, str) and v[:1] in "=+-@" else v for v in r])
+        name = f"buyers-{a['family'] or '-'.join(a['codes'])}{'-' + a['state'] if a['state'] else ''}-{kind}.csv"
+        return Response(buf.getvalue(), mimetype="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.get("/api/watchlist")
     def api_watchlist():

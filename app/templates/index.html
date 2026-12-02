@@ -3,8 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Defense Contract Tracker">
+  <meta property="og:description" content="Every Defense Department contract, nationwide: what comes up for renewal, who holds it, where the money goes, and which offices buy each kind of product. Built on USAspending.gov.">
+  <meta property="og:image" content="{{ url_for('static', filename='og.png', _external=True) }}">
+  <meta property="og:url" content="{{ request.url_root }}">
+  <meta name="twitter:card" content="summary_large_image">
   <title>Defense Contract Tracker</title>
-  <meta name="description" content="Every Defense Department contract of $1 million and up, nationwide: which ones come up for renewal in the next two years, who holds them, and where the money goes. Built on USAspending.gov.">
+  <meta name="description" content="Every Defense Department contract, nationwide: what comes up for renewal, who holds it, where the money goes, and which offices buy each kind of product. Built on USAspending.gov.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
@@ -25,6 +31,7 @@
       <a href="#calendar">Fiscal calendar</a>
       <a href="#small">Small business</a>
       <a href="#kits">Kit program</a>
+      <a href="#buyers">Find buyers</a>
       <a href="#about">About</a>
     </nav>
   </div>
@@ -264,6 +271,53 @@
     </div>
   </section>
 
+  <section class="band" id="buyers" aria-labelledby="buyers-h">
+    <div class="wrap">
+      <h2 id="buyers-h">Find buyers</h2>
+      <p class="intro">Pick what you sell. See which military offices buy it, which companies sell it to them today,
+        and which of those contracts end in the next year. Contracts of every size count, including the many small orders, and they come straight from
+        USAspending.gov.</p>
+      <div class="filters buyers-filters" role="group" aria-label="What to look for">
+        <span class="fl">Product group
+          <select id="b-family"></select></span>
+        <label id="b-codes-l" hidden>Product codes
+          <input type="text" id="b-codes" inputmode="numeric" placeholder="5180, 6545" size="16" autocomplete="off"></label>
+        <label>Where the work is done
+          <select id="b-state"><option value="">Anywhere</option></select></label>
+        <span class="fl">Period
+          <span class="seg" id="b-months">
+            <button type="button" data-v="12" aria-pressed="true">Last year</button>
+            <button type="button" data-v="36" aria-pressed="false">Last 3 years</button>
+          </span></span>
+        <button type="button" class="btn primary" id="b-go">Find buyers</button>
+      </div>
+      <p class="muted small" id="b-blurb"></p>
+      <div id="b-out" aria-live="polite" aria-busy="false">
+        <div class="big3" id="b-stats"></div>
+        <div class="cols">
+          <div class="c7 panel"><h3>Who buys it</h3>
+            <p>Contracting offices ranked by the value of the contracts they placed. Select one to see its contracts.</p>
+            <div id="b-offices" class="b-offices"></div>
+            <button type="button" class="btn small-btn" id="b-offices-more" hidden></button></div>
+          <div class="c5 panel"><h3>Who sells it to them now</h3>
+            <p>The companies with the most of this business: the ones a new seller competes with.</p>
+            <div id="b-sellers"></div></div>
+          <div class="c12 panel"><h3>Ending in the next 12 months</h3>
+            <p>When a contract ends, the office usually buys again. These are the next chances to win the business.</p>
+            <div class="tbl-wrap"><table id="b-ending"></table></div>
+            <button type="button" class="btn small-btn" id="b-ending-more" hidden></button></div>
+          <div class="c6 panel"><h3>By branch</h3><div id="b-branches"></div></div>
+          <div class="c6 panel"><h3>What's in the group</h3><p>Spending on each product code in the group.</p><div id="b-products"></div></div>
+        </div>
+        <div class="dl-row" id="b-dl" hidden>
+          <a class="btn" id="b-csv-o" download>Download buying offices (CSV)</a>
+          <a class="btn" id="b-csv-c" download>Download contracts (CSV)</a>
+          <span class="muted small" id="b-dl-note"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="band" id="watch" aria-labelledby="watch-h">
     <div class="wrap">
       <h2 id="watch-h">Watchlist</h2>
@@ -293,10 +347,20 @@
         <p><b>Every contract dollar, and every contract of $1 million and up.</b> The Defense Department signs about four
           million contracts and orders a year, most of them small purchases. Every one of them counts in the totals, the map,
           the trends and the rankings. The roughly 90,000 a year of $1 million and up (about 180,000 over five years) are
-          tracked one by one for the runway and company profiles. Any company, of any size, can be looked up live.</p>
+          tracked one by one for the runway and company profiles. Any company, of any size, can be looked up live, and
+          Find buyers searches contracts of every size.</p>
         <p><b>Companies</b> are grouped by parent company when USAspending lists one, and by name otherwise. This is an
           educational project and not an official source for bid decisions.</p>
         <p class="muted" id="run-info"></p>
+      </div>
+      <div class="howbuilt" aria-labelledby="built-h">
+        <h3 id="built-h">How it's built</h3>
+        <ol>
+        <li><b>Download</b><span>Every morning a scheduler pulls new and changed Defense contracts from the USAspending.gov API, splitting big searches to get past its 50,000-row limit.</span></li>
+        <li><b>Store</b><span>PostgreSQL keeps every contract. Triggers record what changed, and materialized views pre-compute the rankings, the map and the trends.</span></li>
+        <li><b>Serve</b><span>A Flask API answers each chart. Company lookups and Find buyers ask USAspending live and keep the answer for a day.</span></li>
+        <li><b>Draw</b><span>Every chart is hand-built SVG, with no chart library. It all runs in Docker on one small Azure server, with HTTPS from Caddy.</span></li>
+        </ol>
       </div>
     </div>
   </section>

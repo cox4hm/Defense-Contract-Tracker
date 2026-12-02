@@ -12,7 +12,7 @@ tracked one by one; and any company, of any size, can be looked up live. Pick a 
 abroad to narrow the contract views. It's built for the questions a business-development or capture team asks,
 written so a non-specialist can follow it.
 
-**Live demo:** _add your link here_
+**Live demo:** https://defense-tracker-cox4hm.northcentralus.cloudapp.azure.com
 
 ![The recompete runway: Defense contracts ending in the next two years, placed by month and sized by value](docs/screenshot.png)
 
@@ -40,6 +40,10 @@ written so a non-specialist can follow it.
   contracts were awarded.
 - **The kit program:** the DLA special-operational-equipment program nationwide, its prime contractors and the
   suppliers behind them.
+- **Find buyers:** pick a product group (tool kits, medical kits, soldier gear, field shelter and feeding, radios
+  and test equipment) or type any product codes, and see which military contracting offices buy it, which companies
+  sell it to them now, and which of those contracts end in the next 12 months. Contracts of every size count. Each
+  office opens to its contracts and sellers, and both lists download as CSV prospect lists.
 - **Watchlist:** follow companies across every Defense contract.
 
 ## What this project demonstrates
@@ -206,6 +210,15 @@ validator, and every colored mark also carries a text label. Light and dark mode
 - **Obligations, not outlays.** Obligations are the standard measure of contract spending and are complete; outlays
   (actual payments) lag and are often missing. The page says which one every number is.
 - **No chart library.** Every chart is a few dozen lines of SVG, which keeps the page small and every mark accessible.
+
+### Finding buyers
+
+USAspending can total spending by branch, company or product code, but not by contracting office. The office is
+still in every contract number, though: a Defense contract number starts with the six-character code of the office
+that wrote it (`W912CH...` is an Army office, `SPE8EJ...` is DLA Troop Support). The search reads the 300 largest
+contracts for the chosen product codes and groups them by that prefix. Office names come from award pages already
+in the database, and the few still missing are read from one award page each and saved in `office_names`. Results
+are kept in `live_lookups` for a day, so the CSV downloads reuse the same search.
 
 ## Testing
 

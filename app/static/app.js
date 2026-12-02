@@ -860,7 +860,8 @@ const WAITING = "Waiting for the first nationwide download. Totals by state, bra
 function renderTrends(t) {
   TRENDS = t;
   if (!t.fys.length) {
-    for (const id of ["map", "branch-sm", "pace", "bump", "industries", "map-top"]) $(id).replaceChildren(el("p", { class: "empty", text: WAITING }));
+    for (const id of ["branch-sm", "pace", "bump", "industries", "map-top"]) $(id).replaceChildren(el("p", { class: "empty", text: WAITING }));
+    Charts.map($("map"), [], [null], 0, 0, openState);       // the empty map, so the section keeps its shape
     $("map-play").hidden = true;
     return;
   }
@@ -943,10 +944,214 @@ async function setPlace(place) {
   } finally { document.body.classList.remove("loading"); }
 }
 
+
+/* ------------------------------------------------------------------ find buyers */
+const BUY = { family: "tools", codes: "", state: "", months: 12, data: null, seq: 0, families: [] };
+function buyersQS() {
+  const q = new URLSearchParams();
+  if (BUY.family) q.set("family", BUY.family); else q.set("codes", BUY.codes);
+  if (BUY.state) q.set("state", BUY.state);
+  q.set("months", BUY.months);
+  return q.toString();
+}
+function buyersUrlSync() {
+  const u = new URLSearchParams(location.search);
+  for (const k of ["b", "bcodes", "bstate", "bmonths"]) u.delete(k);
+  if (BUY.ran) {
+    u.set("b", BUY.family || "codes");
+    if (!BUY.family) u.set("bcodes", BUY.codes);
+    if (BUY.state) u.set("bstate", BUY.state);
+    if (BUY.months !== 12) u.set("bmonths", BUY.months);
+  }
+  const qs = u.toString();
+  history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + location.hash);
+}
+function officeLabel(o) { return o.name ? sentence(o.name) : `Office ${o.code}`; }
+
+async function runBuyers() {
+  if (!BUY.family && !BUY.codes.trim()) { $("b-blurb").textContent = "Enter one or more four-digit product codes, such as 5180."; return; }
+  const seq = ++BUY.seq;
+  BUY.ran = true;
+  buyersUrlSync();
+  const out = $("b-out"), go = $("b-go");
+  out.setAttribute("aria-busy", "true");
+  out.classList.add("loading");
+  go.disabled = true;
+  const slow = setTimeout(() => { if (seq === BUY.seq) $("b-blurb").textContent = "Asking USAspending.gov… The first search for a group takes up to half a minute; after that it's instant for a day."; }, 600);
+  let d;
+  try {
+    const r = await fetch("/api/prospects?" + buyersQS());
+    d = await r.json();
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+  } catch (e) {
+    if (seq === BUY.seq) { $("b-blurb").textContent = e.message || "The search didn't finish. Try again in a minute."; }
+    return;
+  } finally {
+    clearTimeout(slow);
+    if (seq === BUY.seq) { out.setAttribute("aria-busy", "false"); out.classList.remove("loading"); go.disabled = false; }
+  }
+  if (seq !== BUY.seq) return;
+  BUY.data = d;
+  renderBuyers(d);
+}
+
+function renderBuyers(d) {
+  const where = d.state ? `in ${d.state_name}` : "anywhere";
+  const period = d.months === 12 ? "the last 12 months" : "the last three years";
+  $("b-blurb").textContent = `${d.blurb ? d.blurb + " " : ""}Product codes ${d.codes.join(", ")} · work done ${where} · contracts active in ${period}, through ${fullDate(d.until)}. USAspending.gov shows contracts about three months after they're signed.`;
+  const stats = $("b-stats");
+  stats.replaceChildren();
+  if (!d.count) {
+    stats.appendChild(el("p", { class: "empty", text: "No Defense contracts for these products in this period. Try a longer period, another state or other product codes." }));
+    for (const id of ["b-offices", "b-sellers", "b-branches", "b-products"]) $(id).replaceChildren();
+    $("b-ending").replaceChildren();
+    $("b-dl").hidden = true;
+    return;
+  }
+  const top = d.offices[0];
+  stats.append(
+    el("div", {}, el("div", { class: "figure", text: money(d.total) }), el("small", { text: `spent on these products by the Defense Department in ${period}` })),
+    el("div", {}, el("div", { class: "figure", text: num(d.count) }), el("small", { text: `contracts and orders, from ${d.offices.length >= 20 ? "dozens of" : num(d.offices.length)} buying offices` })),
+    el("div", {}, el("div", { class: "figure", text: num(d.ending.length) }), el("small", { text: "of the largest contracts end in the next 12 months" })));
+
+  renderBuyerOffices(d, false);
+  Viz.hbars($("b-sellers"), d.sellers.slice(0, 10).map((s) => ({ key: s.name, label: nice(s.name), value: s.amount })),
+            { format: money, alt: true, onClick: (name) => openLive(name) });
+  Viz.hbars($("b-branches"), d.branches.map((b) => ({ label: b.branch === "Other DoD" ? sentence(b.name) : (BRANCH_NAME[b.branch] || `The ${b.branch}`), value: b.amount, branch: b.branch })),
+            { format: money });
+  $("b-branches").querySelectorAll(".hb").forEach((row, i) => {
+    const b = row.querySelector(".b");
+    if (b && d.branches[i]) b.style.background = color(d.branches[i].branch);
+  });
+  Viz.hbars($("b-products"), d.products.slice(0, 10).map((p) => ({ label: `${p.code} · ${sentence(p.name)}`, value: p.amount })), { format: money, alt: true });
+
+  const t = $("b-ending");
+  t.replaceChildren(el("thead", {}, el("tr", {},
+    el("th", { scope: "col", text: "Ends" }), el("th", { scope: "col", text: "What and who sells it" }),
+    el("th", { scope: "col", class: "hide-sm", text: "Buying office" }), el("th", { scope: "col", class: "r", text: "Value" }))));
+  const tb = el("tbody");
+  const today = new Date();
+  for (const c of d.ending.slice(0, BUY.allEnding ? 40 : 8)) {
+    const days = Math.round((parseDate(c.end_date) - today) / 864e5);
+    tb.appendChild(el("tr", { class: "click", tabindex: "0", onclick: () => openAward(c.id),
+                              onkeydown: (e) => { if (e.key === "Enter") openAward(c.id); } },
+      el("td", { class: "nowrap" }, monthYear(c.end_date), el("small", { class: "muted", text: " " + fromNow(days) })),
+      el("td", {}, el("span", { text: sentence(c.description) || c.award_id }),
+         el("small", { class: "block muted", text: [nice(c.recipient), c.psc ? `${c.psc} ${sentence(c.psc_desc || "")}` : null].filter(Boolean).join(" · ") })),
+      el("td", { class: "hide-sm" }, el("span", { text: c.office_name ? sentence(c.office_name) : c.office }),
+         el("small", { class: "block muted", text: c.branch })),
+      el("td", { class: "r num", text: money(c.amount) })));
+  }
+  if (!d.ending.length) tb.appendChild(el("tr", {}, el("td", { colspan: "4", class: "empty", text: "None of the largest contracts end in the next 12 months." })));
+  t.appendChild(tb);
+  const more = $("b-ending-more");
+  more.hidden = d.ending.length <= 8;
+  more.textContent = BUY.allEnding ? "Show fewer" : `Show all ${num(d.ending.length)}`;
+
+  const qs = buyersQS();
+  $("b-csv-o").href = `/api/prospects.csv?kind=offices&${qs}`;
+  $("b-csv-c").href = `/api/prospects.csv?kind=contracts&${qs}`;
+  $("b-dl-note").textContent = `The contracts file lists the ${num(d.contracts_read)} largest, with the office, the seller, the end date and a link to each.`;
+  $("b-dl").hidden = false;
+}
+
+function renderBuyerOffices(d, all) {
+  BUY.allOffices = all;
+  const list = d.offices.slice(0, all ? 20 : 8);
+  Viz.hbars($("b-offices"), list.map((o) => ({
+    key: o.code, label: officeLabel(o), value: o.amount,
+    sub: `${o.branch} · ${o.code} · ${num(o.count)} contract${o.count > 1 ? "s" : ""} · ${o.sellers > 1 ? `${num(o.sellers)} sellers, largest ` : "all to "}${nice(o.top_seller)}${o.sellers > 1 ? ` (${Math.round(o.top_share * 100)}%)` : ""}`,
+  })), { format: money, onClick: (code) => openOffice(code), max: d.offices[0] ? d.offices[0].amount : 1 });
+  $("b-offices").querySelectorAll(".hb").forEach((row, i) => {
+    const b = row.querySelector(".b");
+    if (b && list[i]) b.style.background = color(list[i].branch);
+  });
+  const more = $("b-offices-more");
+  more.hidden = d.offices.length <= 8;
+  more.textContent = all ? "Show the top 8" : `Show all ${num(d.offices.length)} offices`;
+}
+
+function openOffice(code) {
+  const d = BUY.data;
+  const o = d && d.offices.find((x) => x.code === code);
+  if (!o) return;
+  const rows = d.contracts.filter((c) => c.office === code).sort((a, b) => b.amount - a.amount);
+  const sellers = {};
+  for (const c of rows) sellers[c.recipient] = (sellers[c.recipient] || 0) + (c.amount || 0);
+  const today = new Date();
+  openDrawer([
+    el("div", { class: "d-top" }, el("span", { class: "kind", text: `${o.branch} contracting office · ${o.code}` }), closeBtn()),
+    el("h2", { id: "d-title", text: officeLabel(o) }),
+    el("p", { class: "lede", text: `Bought ${money(o.amount)} of ${d.label.toLowerCase()} in ${num(o.count)} of the largest contracts. Contract numbers that start with ${o.code} were written by this office.` }),
+    el("h3", { text: "Who it buys from" }),
+    el("div", { id: "office-sellers" }),
+    el("h3", { text: "Its contracts" }),
+    el("ul", { class: "mini" }, rows.map((c) => {
+      const days = c.end_date ? Math.round((parseDate(c.end_date) - today) / 864e5) : null;
+      return el("li", {}, el("button", { type: "button", onclick: () => openAward(c.id) },
+        el("span", {}, sentence(c.description) || c.award_id,
+           el("small", { text: `${nice(c.recipient)} · ${c.award_id} · ends ${monthYear(c.end_date)}${days !== null && days >= 0 && days <= 365 ? " (" + fromNow(days) + ")" : ""}` })),
+        el("b", { class: "num", text: money(c.amount) })));
+    })),
+    el("p", { class: "small muted" }, "Next step: search ", el("a", { href: `https://sam.gov/search/?index=opp&page=1&sort=-modifiedDate&sfm%5BsimpleSearch%5D%5BkeywordRadio%5D=ALL&sfm%5BsimpleSearch%5D%5BkeywordTags%5D%5B0%5D%5Bkey%5D=${encodeURIComponent(o.code)}&sfm%5Bstatus%5D%5Bis_active%5D=true`, target: "_blank", rel: "noopener", text: `SAM.gov for open bids from office ${o.code}` }), "."),
+  ]);
+  Viz.hbars($("office-sellers"), Object.entries(sellers).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, v]) => ({ label: nice(n), value: v })), { format: money, alt: true });
+}
+
+async function wireBuyers() {
+  const sel = $("b-family");
+  let meta;
+  try { meta = await getJSON("/api/prospect-families"); } catch { return; }
+  BUY.families = meta.families;
+  const STATE_NAMES = Object.fromEntries(meta.states);
+  for (const f of BUY.families) sel.appendChild(el("option", { value: f.key, text: f.label }));
+  sel.appendChild(el("option", { value: "", text: "Other product codes…" }));
+  const st = $("b-state");
+  for (const [code, name] of Object.entries(STATE_NAMES)) st.appendChild(el("option", { value: code, text: name }));
+  const u = new URLSearchParams(location.search);
+  if (u.get("b")) {
+    BUY.family = u.get("b") === "codes" ? "" : u.get("b");
+    if (BUY.family && !BUY.families.some((f) => f.key === BUY.family)) BUY.family = "tools";
+    BUY.codes = u.get("bcodes") || "";
+    BUY.state = STATE_NAMES[u.get("bstate")] ? u.get("bstate") : "";
+    BUY.months = u.get("bmonths") === "36" ? 36 : 12;
+  }
+  sel.value = BUY.family;
+  $("b-codes").value = BUY.codes;
+  $("b-codes-l").hidden = !!BUY.family;
+  st.value = BUY.state;
+  for (const b of $("b-months").querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.v) === BUY.months));
+  sel.addEventListener("change", () => {
+    BUY.family = sel.value;
+    $("b-codes-l").hidden = !!BUY.family;
+    if (BUY.family) runBuyers(); else $("b-codes").focus();
+  });
+  st.addEventListener("change", () => { BUY.state = st.value; runBuyers(); });
+  $("b-codes").addEventListener("input", () => { BUY.codes = $("b-codes").value; });
+  $("b-codes").addEventListener("keydown", (e) => { if (e.key === "Enter") runBuyers(); });
+  $("b-months").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    BUY.months = Number(b.dataset.v);
+    for (const x of $("b-months").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
+    runBuyers();
+  });
+  $("b-go").addEventListener("click", runBuyers);
+  $("b-offices-more").addEventListener("click", () => renderBuyerOffices(BUY.data, !BUY.allOffices));
+  $("b-ending-more").addEventListener("click", () => { BUY.allEnding = !BUY.allEnding; renderBuyers(BUY.data); });
+  // run the first search when the section comes into view (or straight away for a shared link)
+  if (u.get("b")) { runBuyers(); $("buyers").scrollIntoView(); return; }
+  const io = new IntersectionObserver((ents) => {
+    if (ents.some((e) => e.isIntersecting)) { io.disconnect(); if (!BUY.ran) runBuyers(); }
+  }, { rootMargin: "200px" });
+  io.observe($("buyers"));
+}
+
 async function main() {
   wireFilters();
   wireSearch();
   wirePlay();
+  wireBuyers();
   branchKey($("wave-key"));
   branchKey($("new-key"));
   drawer().addEventListener("close", () => history.replaceState(null, "", location.pathname + location.search));
