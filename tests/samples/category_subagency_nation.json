@@ -1,0 +1,65 @@
+{
+ "category": "awarding_subagency",
+ "page_metadata": {
+  "page": 1,
+  "hasNext": false
+ },
+ "results": [
+  {
+   "id": 1174,
+   "code": "USN",
+   "name": "Department of the Navy",
+   "agency_id": 126,
+   "amount": 176568296102.52
+  },
+  {
+   "id": 1188,
+   "code": "USA",
+   "name": "Department of the Army",
+   "agency_id": 126,
+   "amount": 139926207413.09
+  },
+  {
+   "id": 1196,
+   "code": "USAF",
+   "name": "Department of the Air Force",
+   "agency_id": 126,
+   "amount": 98423819911.53
+  },
+  {
+   "id": 1219,
+   "code": "DLA",
+   "name": "Defense Logistics Agency",
+   "agency_id": 126,
+   "amount": 58281000313.27
+  },
+  {
+   "id": 1225,
+   "code": "DHA",
+   "name": "Defense Health Agency",
+   "agency_id": 126,
+   "amount": 18443664303.34
+  },
+  {
+   "id": 1234,
+   "code": "MDA",
+   "name": "Missile Defense Agency",
+   "agency_id": 126,
+   "amount": 9491885401.63
+  },
+  {
+   "id": 1217,
+   "code": "DISA",
+   "name": "Defense Information Systems Agency",
+   "agency_id": 126,
+   "amount": 7160084368.91
+  },
+  {
+   "id": 1212,
+   "code": null,
+   "name": "USTRANSCOM",
+   "agency_id": 126,
+   "amount": 4833716353.99
+  }
+ ]
+}

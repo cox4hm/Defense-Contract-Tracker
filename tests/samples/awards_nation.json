@@ -1,0 +1,121 @@
+{
+ "page_metadata": {
+  "page": 3,
+  "hasNext": true,
+  "last_record_unique_id": 298615198,
+  "last_record_sort_value": "28174912270"
+ },
+ "results": [
+  {
+   "internal_id": 298582886,
+   "Award ID": "FA870217F0003",
+   "Recipient Name": "MASSACHUSETTS INSTITUTE OF TECHNOLOGY",
+   "Recipient UEI": "SN5KKUDR9LY8",
+   "recipient_id": "00129762-bb69-300b-a2fb-ff1b071b1e42-C",
+   "Description": "IGF::OT::IGF MIT LL LINE FUNDING TRANSITION",
+   "Award Amount": 406589541.39,
+   "Total Outlays": 0,
+   "Start Date": "2016-11-30",
+   "End Date": "2030-02-28",
+   "Last Modified Date": "2026-07-21 07:14:07",
+   "Awarding Sub Agency": "Department of the Air Force",
+   "Funding Sub Agency": "Department of the Air Force",
+   "Contract Award Type": "DELIVERY ORDER",
+   "NAICS": {
+    "code": "541712",
+    "description": "RESEARCH AND DEVELOPMENT IN THE PHYSICAL, ENGINEERING, AND LIFE SCIENCES (EXCEPT BIOTECHNOLOGY)"
+   },
+   "PSC": {
+    "code": "AC61",
+    "description": "R&D- DEFENSE SYSTEM: ELECTRONICS/COMMUNICATION EQUIPMENT (BASIC RESEARCH)"
+   },
+   "Primary Place of Performance": {
+    "location_country_code": "USA",
+    "country_name": null,
+    "state_code": "MA",
+    "state_name": null,
+    "city_name": "LEXINGTON",
+    "county_code": "017",
+    "county_name": null,
+    "congressional_code": null,
+    "zip4": null,
+    "zip5": null
+   },
+   "generated_internal_id": "CONT_AWD_FA870217F0003_9700_FA870215D0001_9700"
+  },
+  {
+   "internal_id": 298507270,
+   "Award ID": "FA852624F0003",
+   "Recipient Name": "THE BOEING COMPANY",
+   "Recipient UEI": "UEGFHX6R6KJ1",
+   "recipient_id": "5fa231ae-15e3-afd3-8c5c-bb9911ba57f8-C",
+   "Description": "FY24 C-17 MX/MODS",
+   "Award Amount": 406570131.32,
+   "Total Outlays": null,
+   "Start Date": "2023-10-03",
+   "End Date": "2026-12-31",
+   "Last Modified Date": "2026-07-10 08:34:32",
+   "Awarding Sub Agency": "Department of the Air Force",
+   "Funding Sub Agency": "Department of the Air Force",
+   "Contract Award Type": "DELIVERY ORDER",
+   "NAICS": {
+    "code": "336411",
+    "description": "AIRCRAFT MANUFACTURING"
+   },
+   "PSC": {
+    "code": "R499",
+    "description": "SUPPORT- PROFESSIONAL: OTHER"
+   },
+   "Primary Place of Performance": {
+    "location_country_code": "USA",
+    "country_name": null,
+    "state_code": "CA",
+    "state_name": null,
+    "city_name": "LONG BEACH",
+    "county_code": "037",
+    "county_name": null,
+    "congressional_code": null,
+    "zip4": null,
+    "zip5": null
+   },
+   "generated_internal_id": "CONT_AWD_FA852624F0003_9700_FA852621D0001_9700"
+  },
+  {
+   "internal_id": 297901083,
+   "Award ID": "FA252315C0001",
+   "Recipient Name": "VECTRUS SERVICES A/S",
+   "Recipient UEI": "U98PD5949RN7",
+   "recipient_id": "60df040a-c7a4-427f-ea4b-5a3c6db75199-C",
+   "Description": "IGF::CT::IGF THULE AIR BASE, BASE MAINTENANCE CONTRACT",
+   "Award Amount": 340482220.66,
+   "Total Outlays": 12046760.23,
+   "Start Date": "2015-02-01",
+   "End Date": "2023-09-30",
+   "Last Modified Date": "2025-05-19 08:55:11",
+   "Awarding Sub Agency": "Department of the Air Force",
+   "Funding Sub Agency": "Department of the Air Force",
+   "Contract Award Type": "DEFINITIVE CONTRACT",
+   "NAICS": {
+    "code": "561210",
+    "description": "FACILITIES SUPPORT SERVICES"
+   },
+   "PSC": {
+    "code": "M1JZ",
+    "description": "OPERATION OF MISCELLANEOUS BUILDINGS"
+   },
+   "Primary Place of Performance": {
+    "location_country_code": "GRL",
+    "country_name": null,
+    "state_code": null,
+    "state_name": null,
+    "city_name": null,
+    "county_code": null,
+    "county_name": null,
+    "congressional_code": null,
+    "zip4": null,
+    "zip5": null
+   },
+   "generated_internal_id": "CONT_AWD_FA252315C0001_9700_-NONE-_-NONE-"
+  }
+ ]
+}

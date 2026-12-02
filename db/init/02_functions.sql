@@ -39,10 +39,10 @@ LANGUAGE sql IMMUTABLE AS $$
     END
 $$;
 
--- Change alerts start after the first complete load, so loading history doesn't flood the feed.
+-- Change alerts start after the first complete nationwide load, so loading history doesn't flood the feed.
 CREATE OR REPLACE FUNCTION alerts_armed() RETURNS boolean
 LANGUAGE sql STABLE AS $$
-    SELECT EXISTS (SELECT 1 FROM fetch_runs WHERE status IN ('ok', 'partial') AND mode IN ('full', 'incremental'))
+    SELECT coalesce(setting('data_scope'), '') = 'nationwide'
 $$;
 
 CREATE OR REPLACE FUNCTION money_text(v numeric) RETURNS text
@@ -62,10 +62,10 @@ DECLARE
     big  numeric := coalesce(setting('big_award_threshold'), '100000000')::numeric;
     who  text := coalesce(NEW.parent_name, NEW.recipient_name, 'a contractor');
 BEGIN
-    IF NOT NEW.in_region OR NOT alerts_armed() THEN
+    IF NOT NEW.in_scope OR NOT alerts_armed() THEN
         RETURN NEW;
     END IF;
-    IF TG_OP = 'INSERT' OR NOT OLD.in_region THEN
+    IF TG_OP = 'INSERT' OR NOT OLD.in_scope THEN
         IF NEW.amount >= big THEN
             INSERT INTO events (kind, generated_id, title, detail, amount)
             VALUES ('new_award', NEW.generated_id,

@@ -86,27 +86,80 @@ def test_contract_filters():
     assert f["agencies"][0]["name"] == "Department of Defense"
 
 
-def test_iter_awards_pages_until_the_api_says_stop(monkeypatch):
+def test_iter_awards_pages_until_a_short_page(monkeypatch):
+    """USAspending sets hasNext false at page 100 even when more results exist, so paging stops on a
+    page with fewer than 100 results instead (and never asks past page 500, which is refused)."""
     calls = []
+    full = {"results": sample("award_search.json")["results"] * 20}       # 100 rows
+    assert len(full["results"]) == 100
 
     def fake_post(path, body, retries=4):
         calls.append(body["page"])
-        data = dict(sample("award_search.json"))
-        data["page_metadata"] = {"hasNext": body["page"] < 3}
+        data = dict(full if body["page"] < 3 else sample("award_search.json"))
+        data["page_metadata"] = {"hasNext": False}
         return data
 
     monkeypatch.setattr(api, "post", fake_post)
     pages = list(api.iter_awards({}, max_pages=10))
     assert calls == [1, 2, 3] and len(pages) == 3
     assert list(api.iter_awards({}, max_pages=2)) and calls[-1] == 2
+    calls.clear()
+    monkeypatch.setattr(api, "post", lambda path, body, retries=4: (calls.append(body["page"]), full)[1])
+    list(api.iter_awards({}, max_pages=9999))
+    assert calls[-1] == api.MAX_PAGES == 500
+
+
+def test_nationwide_awards_keep_their_place_of_performance():
+    rows = api.parse_awards(sample("awards_nation.json"))
+    assert [(r["pop_state"], r["pop_country"]) for r in rows] == [("MA", "USA"), ("CA", "USA"), (None, "GRL")]
+    assert rows[0]["city"] == "LEXINGTON" and rows[2]["county_code"] is None
+
+
+def test_branch_list_and_company_name_search(monkeypatch):
+    monkeypatch.setattr(api, "post", lambda path, body, retries=None: sample(
+        "category_subagency_nation.json" if "awarding_subagency" in path else "recipient_autocomplete.json"))
+    names = api.subagency_names({})
+    assert names[:4] == ["Department of the Navy", "Department of the Army", "Department of the Air Force",
+                         "Defense Logistics Agency"] and "USTRANSCOM" in names
+    assert api.recipient_names("leidos") == ["LEIDOS, INC.", "LEIDOS INC", "THE KALEIDOSCOPE GROUP, L.L.C.",
+                                             "CARDNO TEC-LEIDOS, LLC"]
+    assert api.parse_category(sample("category_state.json"))[1] == {"code": "VA", "name": "Virginia", "amount": 56221415965.12}
+
+
+def test_big_searches_are_split_by_branch_then_by_date(monkeypatch):
+    """A search over 45,000 results is split by buying organization, and one organization's search
+    over 45,000 is split in half by date, until every piece can be paged through."""
+    from datetime import date as D
+    counts = {"toptier": 90000, "Department of the Navy": 60000, "Defense Logistics Agency": 8000}
+    fetched = []
+
+    def count(f):
+        ag = f["agencies"][0]
+        n = counts["toptier"] if ag["tier"] == "toptier" else counts[ag["name"]]
+        p = f["time_period"][0]
+        days = (D.fromisoformat(p["end_date"]) - D.fromisoformat(p["start_date"])).days + 1
+        return int(n * days / 365)
+
+    monkeypatch.setattr(api, "award_count", count)
+    monkeypatch.setattr(api, "subagency_names", lambda f: ["Department of the Navy", "Defense Logistics Agency"])
+    monkeypatch.setattr(api, "iter_awards", lambda f, **k: fetched.append(
+        (f["agencies"][0]["name"], f["time_period"][0]["start_date"], f["time_period"][0]["end_date"])) or iter([]))
+    f = api.contract_filters(D(2024, 10, 1), D(2025, 9, 30), min_amount=1e6)
+    loader.fetch_awards(f, lambda page: 0, "fiscal 2025")
+    assert ("Defense Logistics Agency", "2024-10-01", "2025-09-30") in fetched          # small enough as is
+    navy = sorted(x[1:] for x in fetched if x[0] == "Department of the Navy")
+    assert len(navy) == 2 and navy[0][0] == "2024-10-01" and navy[1][1] == "2025-09-30"  # split once ...
+    assert (D.fromisoformat(navy[1][0]) - D.fromisoformat(navy[0][1])).days == 1           # ... with no gap
+    assert all(count(dict(f, agencies=[api.subtier(n)], time_period=[{"start_date": s, "end_date": e}]))
+               <= loader.CHUNK_ROWS for n, s, e in fetched)
 
 
 def test_award_upsert_only_ever_switches_a_flag_on():
-    sql, template = loader.award_upsert("in_region")
-    assert "in_region = true" in sql and "region_seen = now()" in sql
+    sql, template = loader.award_upsert("in_scope")
+    assert "in_scope = true" in sql and "scope_seen = now()" in sql
     assert template.count("%(") == len(loader.SEARCH_COLS)
     sql, _ = loader.award_upsert(None)
-    assert "in_region" not in sql and "in_kits" not in sql     # a watchlist save leaves both alone
+    assert "in_scope" not in sql and "in_kits" not in sql      # a watchlist save leaves both alone
 
 
 def test_detail_check_flags_a_silently_missing_field():
@@ -121,12 +174,32 @@ def test_detail_update_keeps_a_known_end_date():
 
 
 def test_plain_words_for_industries_and_set_asides():
-    from app import web
-    assert web.sector("336611") == "Manufacturing"
-    assert web.sector("541330") == "Engineering and technical services"
-    assert web.sector(None) == "Other industries"
-    assert web.set_aside_name("8AN", "8(A) SOLE SOURCE") == "8(a) sole source"
-    assert web.set_aside_name("XYZ", "SOMETHING NEW.") == "Something new"
+    from app import queries as Q
+    assert Q.sector("336611") == "Manufacturing"
+    assert Q.sector("541330") == "Engineering and technical services"
+    assert Q.sector(None) == "Other industries"
+    assert Q.set_aside_name("8AN", "8(A) SOLE SOURCE") == "8(a) sole source"
+    assert Q.set_aside_name("XYZ", "SOMETHING NEW.") == "Something new"
+
+
+def test_python_and_database_agree_on_branches_and_company_names():
+    from app import queries as Q
+    assert Q.branch_label("Department of the Navy") == "Navy"
+    assert Q.branch_label("Defense Logistics Agency") == "DLA"
+    assert Q.branch_label("Missile Defense Agency") == "Other DoD"
+    assert Q.company_key("LOCKHEED MARTIN CORPORATION") == Q.company_key("Lockheed Martin Corp.") == "LOCKHEEDMARTIN"
+    assert Q.company_key("THE BOEING COMPANY") == "BOEING"
+
+
+def test_place_filter_only_accepts_known_places():
+    import pytest
+    from app import queries as Q
+    assert Q.place_sql("") == ("", [])
+    assert Q.place_sql("TX")[1] == ["TX"]
+    assert "localities" in Q.place_sql("hr")[0]
+    assert "<> 'USA'" in Q.place_sql("abroad")[0]
+    with pytest.raises(ValueError):
+        Q.place_sql("TX' OR 1=1 --")
 
 
 def test_dropped_connections_are_retried_patiently_then_reported_as_unreachable(monkeypatch):

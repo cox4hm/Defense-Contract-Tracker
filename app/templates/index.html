@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Defense Contract Tracker · Hampton Roads</title>
-  <meta name="description" content="Which Hampton Roads defense contracts come up for renewal in the next two years, who holds them, and where the money goes. Built on USAspending.gov.">
+  <title>Defense Contract Tracker</title>
+  <meta name="description" content="Every Defense Department contract of $1 million and up, nationwide: which ones come up for renewal in the next two years, who holds them, and where the money goes. Built on USAspending.gov.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
@@ -14,16 +14,18 @@
 <body>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#"><b>Defense Contract Tracker</b><span>Hampton Roads, Virginia</span></a>
+    <a class="brand" href="/"><b>Defense Contract Tracker</b><span id="place-label">Every DoD contract, nationwide</span></a>
     <nav aria-label="Sections">
       <a href="#runway">Contracts ending</a>
+      <a href="#now">What's happening</a>
       <a href="#companies">Companies</a>
+      <a href="#where">Map</a>
+      <a href="#trends">Five-year trends</a>
       <a href="#money">Follow the money</a>
       <a href="#calendar">Fiscal calendar</a>
       <a href="#small">Small business</a>
       <a href="#kits">Kit program</a>
-      <a href="#watch">Watchlist</a>
-      <a href="#about">About the data</a>
+      <a href="#about">About</a>
     </nav>
   </div>
 </header>
@@ -31,7 +33,9 @@
 <main>
   <section class="hero">
     <div class="wrap">
-      <h1 id="headline">Loading Hampton Roads defense contracts…</h1>
+      <label class="place-pick">Showing
+        <select id="f-place" aria-label="Where the work is performed"><option value="">All of the US (and abroad)</option></select></label>
+      <h1 id="headline">Loading Defense contracts…</h1>
       <p class="sub" id="subline"></p>
       <p class="fresh" id="fresh"></p>
     </div>
@@ -71,6 +75,7 @@
           <span>Each circle is one contract, placed at the month it reaches its final end date (all options used), sized by dollars obligated so far.</span>
           <span class="sizekey" id="sizekey"></span>
         </div>
+        <p class="muted small" id="swarm-note"></p>
       </div>
 
       <div class="tbl-wrap">
@@ -90,24 +95,100 @@
     </div>
   </section>
 
-  <section class="band" id="changes" aria-labelledby="changes-h">
+  <section class="band" id="wave-band" aria-labelledby="wave-h">
     <div class="wrap cols">
-      <div class="c5">
-        <h2 id="changes-h">What changed</h2>
-        <p class="intro">USAspending only shows each contract as it stands today. Comparing every daily download with
-          the last one is how this page knows a contract was extended or grew.</p>
+      <div class="c4">
+        <h2 id="wave-h">The recompete wave</h2>
+        <p class="callout" id="wave-callout"></p>
+        <p class="intro">The same contracts as above, added up by the fiscal quarter they reach their final end date
+          (<span data-place-name>the US</span>). A tall quarter means a busy bidding season about a year before it,
+          when the replacements are solicited.</p>
       </div>
-      <div class="c7"><ul class="feed" id="feed"></ul></div>
+      <div class="c8">
+        <div class="keyline" id="wave-key"></div>
+        <div id="wave" class="chart"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="now" aria-labelledby="now-h">
+    <div class="wrap">
+      <h2 id="now-h">What's happening now</h2>
+      <div class="cols">
+        <div class="c7 panel">
+          <h3>New contracts, month by month</h3>
+          <p>Contracts of $1 million and up by the month they started (<span data-place-name>the US</span>), valued at what's
+            been obligated on them so far. Lighter months are still filling in: contracts are published about 90 days late.</p>
+          <p class="callout small-callout" id="new-callout"></p>
+          <div class="keyline" id="new-key"></div>
+          <div id="new-awards" class="chart"></div>
+        </div>
+        <div class="c5 panel">
+          <h3>What changed</h3>
+          <p>USAspending only shows each contract as it stands today. Comparing every daily download with the last one
+            is how this page knows a contract was extended or grew.</p>
+          <ul class="feed" id="feed"></ul>
+        </div>
+      </div>
     </div>
   </section>
 
   <section class="band" id="companies" aria-labelledby="companies-h">
     <div class="wrap">
       <h2 id="companies-h">Who holds the work</h2>
-      <p class="intro">Companies with contracts performed in Hampton Roads, with subsidiaries rolled up to their parent
-        company. Select one for its full profile.</p>
-      <div class="keyline"><span><i class="end"></i>Share of the company's Hampton Roads contract dollars ending in the next two years</span><span><i></i>The rest</span></div>
+      <p class="intro">The largest contractors (<span data-place-name>the US</span>), with subsidiaries rolled up to their
+        parent company. Select one for its full profile, or look up any company, of any size.</p>
+      <div class="co-search">
+        <label for="co-search" class="visually-hidden">Look up any company</label>
+        <input type="search" id="co-search" placeholder="Look up any company: Leidos, a small business, a supplier…" autocomplete="off">
+        <ul id="co-results" class="co-results" hidden></ul>
+      </div>
+      <div class="keyline"><span><i class="end"></i>Share of the company's contract dollars ending in the next two years</span><span><i></i>The rest</span></div>
       <div class="co-list" id="co-list"></div>
+      <div class="panel" style="margin-top:40px">
+        <h3>The top 10, year by year</h3>
+        <p>Rank by Defense contract dollars obligated in each complete fiscal year, every contract counted. Point at a
+          line to follow one company; select it for its profile.</p>
+        <div id="bump" class="chart bump-chart"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="where" aria-labelledby="where-h">
+    <div class="wrap">
+      <h2 id="where-h">Where the work is</h2>
+      <p class="intro">Every Defense contract dollar by the state where the work is performed. Darker means more. Select
+        a state for its profile, or play the years to watch the money move.</p>
+      <div class="filters">
+        <span class="seg" id="map-fy" role="group" aria-label="Fiscal year"></span>
+        <button type="button" class="btn" id="map-play">Play the years</button>
+      </div>
+      <div class="cols">
+        <div class="c8"><div id="map" class="map"></div></div>
+        <div class="c4 panel"><h3 id="map-top-h">Top 10</h3><p>Select one for its profile.</p><div id="map-top" class="map-top"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="trends" aria-labelledby="trends-h">
+    <div class="wrap">
+      <h2 id="trends-h">Five years of Defense contracting</h2>
+      <p class="intro">Every contract dollar the Defense Department obligated, nationwide, in each fiscal year. The newest
+        year is still filling in and is drawn lighter.</p>
+      <div id="branch-sm" class="sm-grid"></div>
+      <div class="cols" style="margin-top:36px">
+        <div class="c7 panel">
+          <h3>This year's pace</h3>
+          <p class="callout small-callout" id="pace-callout"></p>
+          <p class="muted small">Running total through each fiscal year, October to September. Dashed stretches are still filling in.</p>
+          <div id="pace" class="chart pace-chart"></div>
+        </div>
+        <div class="c5 panel">
+          <h3>Kinds of work that grew and shrank</h3>
+          <p>Biggest changes between the last two complete fiscal years, among the 50 largest industries.</p>
+          <div id="industries" class="dv-list"></div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -125,8 +206,8 @@
         <h2 id="cal-h">The fiscal calendar</h2>
         <p class="callout" id="sep-callout"></p>
         <p class="intro">The federal year starts October 1. Money that isn't committed by September 30 can be lost, so
-          contracting offices rush to sign in the last month. Each square is one month of Hampton Roads defense contract
-          obligations.</p>
+          contracting offices rush to sign in the last month. Each square is one month of Defense contract obligations,
+          nationwide.</p>
       </div>
       <div class="c8">
         <div class="cal" id="cal" role="table" aria-label="Monthly obligations by fiscal year"></div>
@@ -141,7 +222,7 @@
       <p class="intro" id="small-intro"></p>
       <div class="cols">
         <div class="c5 panel">
-          <h3>Small businesses' share of the region's contract dollars</h3>
+          <h3>Small businesses' share of Defense contract dollars</h3>
           <p>By fiscal year. The newest year is still filling in.</p>
           <div id="sb-share" class="chart"></div>
         </div>
@@ -154,7 +235,7 @@
       <div class="cols" style="margin-top:28px">
         <div class="c6 panel">
           <h3>How the ending contracts were awarded</h3>
-          <p>Contracts ending in the next two years whose award page has been read.</p>
+          <p id="comp-note">Contracts ending in the next two years whose award page has been read.</p>
           <div id="competition"></div>
         </div>
         <div class="c6 panel">
@@ -186,8 +267,8 @@
   <section class="band" id="watch" aria-labelledby="watch-h">
     <div class="wrap">
       <h2 id="watch-h">Watchlist</h2>
-      <p class="intro">Companies followed across every Defense Department contract, not only Hampton Roads. Add or
-        remove companies on the admin page.</p>
+      <p class="intro">Companies followed across every Defense Department contract, of any size. Add or remove companies
+        on the admin page.</p>
       <div class="watch" id="watchlist"></div>
     </div>
   </section>
@@ -197,9 +278,10 @@
       <h2 id="about-h">About the data</h2>
       <div class="about">
         <p><b>Source.</b> Every number comes from <a href="https://www.usaspending.gov">USAspending.gov</a>, the federal
-          government's official record of contract spending. "Hampton Roads" means work performed in Chesapeake, Hampton,
-          Newport News, Norfolk, Poquoson, Portsmouth, Suffolk, Virginia Beach, Williamsburg and the counties of Gloucester,
-          Isle of Wight, James City, Mathews and York.</p>
+          government's official record of contract spending: every Department of Defense contract, nationwide and abroad,
+          placed by where the work is performed. "Hampton Roads" means Chesapeake, Hampton, Newport News, Norfolk, Poquoson,
+          Portsmouth, Suffolk, Virginia Beach, Williamsburg and the counties of Gloucester, Isle of Wight, James City,
+          Mathews and York.</p>
         <p><b>Obligated, not paid.</b> An obligation is a legal promise to pay. It's the standard measure of contract
           spending, but money is paid out over time, sometimes years later.</p>
         <p><b>The 90-day delay.</b> The Defense Department publishes contract actions about 90 days after they're signed,
@@ -208,8 +290,10 @@
         <p><b>Final end date.</b> Many contracts have options the government can exercise to extend them. The runway uses
           the last date a contract could run with every option exercised, read from each contract's own page. Until that
           page has been read, the current end date is used.</p>
-        <p><b>Contracts of $1 million and up</b> are tracked one by one (the threshold is a setting). Smaller orders, of
-          which there are many thousands, still count in every total and breakdown.</p>
+        <p><b>Every contract dollar, and every contract of $1 million and up.</b> The Defense Department signs about four
+          million contracts and orders a year, most of them small purchases. Every one of them counts in the totals, the map,
+          the trends and the rankings. The roughly 90,000 a year of $1 million and up (about 180,000 over five years) are
+          tracked one by one for the runway and company profiles. Any company, of any size, can be looked up live.</p>
         <p><b>Companies</b> are grouped by parent company when USAspending lists one, and by name otherwise. This is an
           educational project and not an official source for bid decisions.</p>
         <p class="muted" id="run-info"></p>
@@ -231,6 +315,7 @@
 <dialog class="drawer" id="drawer" aria-labelledby="d-title"><div class="d-inner" id="d-inner"></div></dialog>
 <div id="tip" role="tooltip" hidden></div>
 <script src="{{ url_for('static', filename='viz.js') }}"></script>
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

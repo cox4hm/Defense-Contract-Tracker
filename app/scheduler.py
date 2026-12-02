@@ -3,7 +3,7 @@ import logging
 import time
 from datetime import datetime, timedelta
 
-from . import config, db, loader
+from . import config, db, loader, migrate
 
 log = logging.getLogger("scheduler")
 
@@ -25,13 +25,22 @@ def main():
             break
         except Exception:
             time.sleep(2)
+    try:
+        migrate.run()                        # bring the database layout up to this version
+    except Exception:
+        log.exception("couldn't update the database layout")
     while True:
         # On a laptop the computer is often asleep or off at the scheduled time,
         # so also update whenever the last good update is more than 20 hours old.
         row = db.one("""SELECT extract(epoch FROM now() - max(finished_at)) / 3600 AS hours
                          FROM fetch_runs WHERE status IN ('ok', 'partial') AND mode IN ('full', 'incremental')""")
         hours = row["hours"] if row else None
-        if hours is None or float(hours) > 20:
+        s = loader.settings()
+        if s.get("data_scope") != "nationwide" or s.get("full_started_at"):
+            # first nationwide download (new install or upgrade), or one that was interrupted: start now
+            log.info("the nationwide download hasn't finished: starting it now")
+            loader.run_with_catch_up(source="docker")
+        elif hours is None or float(hours) > 20:
             log.info("data is %s hours old: updating now", "unknown" if hours is None else round(float(hours)))
             loader.run_with_catch_up(source="docker")
         else:

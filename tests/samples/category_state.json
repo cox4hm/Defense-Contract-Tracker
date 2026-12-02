@@ -1,0 +1,51 @@
+{
+ "category": "state_territory",
+ "page_metadata": {
+  "page": 1,
+  "hasNext": false
+ },
+ "results": [
+  {
+   "id": null,
+   "code": "TX",
+   "name": "Texas",
+   "amount": 63399913248.86,
+   "total_outlays": null
+  },
+  {
+   "id": null,
+   "code": "VA",
+   "name": "Virginia",
+   "amount": 56221415965.12,
+   "total_outlays": null
+  },
+  {
+   "id": null,
+   "code": "CA",
+   "name": "California",
+   "amount": 40331457062.6,
+   "total_outlays": null
+  },
+  {
+   "id": null,
+   "code": "CT",
+   "name": "Connecticut",
+   "amount": 34900055461.16,
+   "total_outlays": null
+  },
+  {
+   "id": null,
+   "code": "FL",
+   "name": "Florida",
+   "amount": 27061233245.21,
+   "total_outlays": null
+  },
+  {
+   "id": null,
+   "code": "PA",
+   "name": "Pennsylvania",
+   "amount": 25902005425.76,
+   "total_outlays": null
+  }
+ ]
+}

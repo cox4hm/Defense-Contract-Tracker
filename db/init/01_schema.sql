@@ -1,4 +1,4 @@
--- Defense Contract Tracker (version 2): tables
+-- Defense Contract Tracker (version 3, nationwide): tables
 -- Dollar figures are federal contract OBLIGATIONS (legal promises to pay) as reported to
 -- USAspending.gov, unless a column says otherwise. Obligations are not the same as money paid out.
 
@@ -12,6 +12,16 @@ DO $$ BEGIN
     END IF;
 END $$;
 
+-- Version 3 tracks every DoD contract nationwide, not only Hampton Roads: "in_region" became "in_scope".
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_name = 'awards' AND column_name = 'in_region') THEN
+        ALTER TABLE awards RENAME COLUMN in_region TO in_scope;
+        ALTER TABLE awards RENAME COLUMN region_seen TO scope_seen;
+    END IF;
+END $$;
+
+-- Places with a shortcut in the place picker (Hampton Roads); the scope itself is nationwide.
 CREATE TABLE IF NOT EXISTS localities (
     fips5        char(5) PRIMARY KEY,          -- state FIPS (51) + county/city FIPS
     county_code  char(3) NOT NULL,             -- the 3-digit code USAspending filters on
@@ -60,8 +70,10 @@ CREATE TABLE IF NOT EXISTS awards (
     psc_desc              text,
     county_code           text,
     city                  text,
-    in_region             boolean NOT NULL DEFAULT false,   -- performed in Hampton Roads, above the size floor
-    region_seen           timestamptz,             -- last time the Hampton Roads download returned it
+    pop_state             text,                    -- place of performance: state code (VA), NULL abroad
+    pop_country           text,                    -- place of performance: country code (USA, GBR ...)
+    in_scope              boolean NOT NULL DEFAULT false,   -- a DoD contract above the size floor, active in the history window
+    scope_seen            timestamptz,             -- last time the nationwide download returned it
     in_kits               boolean NOT NULL DEFAULT false,   -- part of the DLA kit program
     -- from the award page
     potential_end_date    date,                    -- end date if every option is exercised
@@ -85,21 +97,21 @@ CREATE TABLE IF NOT EXISTS awards (
 
 -- Totals the API adds up for us (they include the many small orders we don't store one by one).
 CREATE TABLE IF NOT EXISTS monthly_totals (
-    series      text NOT NULL,                 -- region | kits
+    series      text NOT NULL,                 -- dod (every DoD contract dollar, nationwide)
     month       date NOT NULL CHECK (extract(day FROM month) = 1),
     amount      numeric NOT NULL,
     PRIMARY KEY (series, month)
 );
 
 CREATE TABLE IF NOT EXISTS fy_totals (
-    series       text NOT NULL,                -- region | small_business
+    series       text NOT NULL,                -- dod | small_business
     fiscal_year  integer NOT NULL,
     amount       numeric NOT NULL,
     PRIMARY KEY (series, fiscal_year)
 );
 
 CREATE TABLE IF NOT EXISTS category_totals (
-    category     text NOT NULL,                -- branch | naics | psc | county | recipient | sb_recipient
+    category     text NOT NULL,                -- branch | naics | psc | state | recipient | sb_recipient
     fiscal_year  integer NOT NULL,
     code         text NOT NULL DEFAULT '',
     name         text NOT NULL,
@@ -178,7 +190,8 @@ CREATE TABLE IF NOT EXISTS events (
     created_at    timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS awards_region_end   ON awards (end_date) WHERE in_region;
+DROP INDEX IF EXISTS awards_region_end;
+CREATE INDEX IF NOT EXISTS awards_scope_end    ON awards (end_date) WHERE in_scope;
 CREATE INDEX IF NOT EXISTS awards_recipient    ON awards (recipient_hash);
 CREATE INDEX IF NOT EXISTS awards_parent       ON awards (parent_hash);
 CREATE INDEX IF NOT EXISTS awards_detail_due   ON awards (amount DESC) WHERE detail_at IS NULL;
@@ -189,3 +202,27 @@ ALTER TABLE fetch_runs ADD COLUMN IF NOT EXISTS mode text;
 ALTER TABLE companies  ADD COLUMN IF NOT EXISTS checked_at timestamptz;
 ALTER TABLE companies  ADD COLUMN IF NOT EXISTS award_count integer;
 ALTER TABLE companies  ADD COLUMN IF NOT EXISTS total_amount numeric;
+
+-- Version 3: place of performance, and a resumable nationwide download
+ALTER TABLE awards ADD COLUMN IF NOT EXISTS pop_state text;
+ALTER TABLE awards ADD COLUMN IF NOT EXISTS pop_country text;
+-- everything loaded before version 3 was performed in Hampton Roads
+-- (the change-history trigger is recreated by 02_functions.sql; an older copy may still name in_region)
+DROP TRIGGER IF EXISTS award_event_trg ON awards;
+UPDATE awards SET pop_state = 'VA', pop_country = 'USA'
+WHERE pop_country IS NULL AND county_code IS NOT NULL AND in_scope;
+
+-- One row per finished piece of a full download (fiscal year x buying branch), so a download
+-- interrupted after an hour picks up where it stopped instead of starting over.
+CREATE TABLE IF NOT EXISTS load_chunks (
+    key       text PRIMARY KEY,
+    rows      integer NOT NULL,
+    done_at   timestamptz NOT NULL DEFAULT now()
+);
+
+-- "Look up any company": answers from USAspending, kept for a day
+CREATE TABLE IF NOT EXISTS live_lookups (
+    name        text PRIMARY KEY,
+    fetched_at  timestamptz NOT NULL DEFAULT now(),
+    payload     jsonb NOT NULL
+);

@@ -126,7 +126,7 @@ const Viz = (() => {
       return;
     }
     const W = Math.max(el.clientWidth || 640, 300), H = opts.height || 220;
-    const m = { t: 8, r: 4, b: 24, l: 36 };
+    const m = { t: 8, r: 4, b: 24, l: 46 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const rawMax = Math.max(...values, 1);
     const p10 = Math.pow(10, Math.floor(Math.log10(rawMax)));

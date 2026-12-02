@@ -1,0 +1,29 @@
+{
+ "count": 4,
+ "results": [
+  {
+   "recipient_name": "LEIDOS, INC.",
+   "recipient_level": null,
+   "uei": null,
+   "duns": null
+  },
+  {
+   "recipient_name": "LEIDOS INC",
+   "recipient_level": null,
+   "uei": null,
+   "duns": null
+  },
+  {
+   "recipient_name": "THE KALEIDOSCOPE GROUP, L.L.C.",
+   "recipient_level": null,
+   "uei": null,
+   "duns": null
+  },
+  {
+   "recipient_name": "CARDNO TEC-LEIDOS, LLC",
+   "recipient_level": null,
+   "uei": null,
+   "duns": null
+  }
+ ]
+}

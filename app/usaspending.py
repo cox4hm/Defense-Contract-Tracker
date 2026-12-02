@@ -49,6 +49,9 @@ class Unreachable(ApiError):
 # Seconds to wait before each retry. USAspending drops connections when it's busy or when a client
 # sends a lot of requests in a row, and it usually takes a minute or more to recover.
 BACKOFF = [5, 20, 60, 120]
+# The web app answers people waiting on a page, so it overrides these with shorter values.
+PAUSE = None          # seconds between requests (None: config.REQUEST_PAUSE_SECONDS)
+TIMEOUT = 120
 
 
 def _request(method, path, body=None, retries=None):
@@ -56,9 +59,9 @@ def _request(method, path, body=None, retries=None):
     url = config.USASPENDING_BASE.rstrip("/") + path
     waits = BACKOFF[:retries - 1] if retries else BACKOFF
     for attempt in range(len(waits) + 1):
-        time.sleep(config.REQUEST_PAUSE_SECONDS)
+        time.sleep(config.REQUEST_PAUSE_SECONDS if PAUSE is None else PAUSE)
         try:
-            resp = _session.request(method, url, json=body, timeout=120)
+            resp = _session.request(method, url, json=body, timeout=TIMEOUT)
         except requests.RequestException as exc:
             if attempt == len(waits):
                 raise Unreachable(f"{path}: {exc}") from exc
@@ -200,6 +203,8 @@ def parse_awards(payload):
             "psc_code": psc, "psc_desc": psc_desc,
             "county_code": place.get("county_code"),
             "city": place.get("city_name"),
+            "pop_state": place.get("state_code") or None,
+            "pop_country": place.get("location_country_code") or None,
         })
     return out
 
@@ -349,15 +354,22 @@ def award_count(filters):
     return parse_count(post("/api/v2/search/spending_by_award_count/", {"filters": filters}))
 
 
-def iter_awards(filters, max_pages=500, sort="Award Amount"):
+# A search can be paged through its first 50,000 results (page 500); later pages are refused.
+# hasNext turns false at page 100 even when more results exist, so paging stops on a short page.
+MAX_PAGES = 500
+PAGE_CAP_ROWS = MAX_PAGES * 100
+
+
+def iter_awards(filters, max_pages=MAX_PAGES, sort="Award Amount"):
     """Yield pages of parsed awards, 100 at a time, until the results run out (or max_pages)."""
-    for page in range(1, max_pages + 1):
+    for page in range(1, min(max_pages, MAX_PAGES) + 1):
         payload = post("/api/v2/search/spending_by_award/", {
             "filters": filters, "fields": AWARD_FIELDS, "limit": 100, "page": page,
             "sort": sort, "order": "desc", "subawards": False,
         })
-        yield parse_awards(payload)
-        if not (payload.get("page_metadata") or {}).get("hasNext"):
+        rows = parse_awards(payload)
+        yield rows
+        if len(payload.get("results") or []) < 100:
             return
 
 
@@ -366,6 +378,28 @@ def awards(filters, max_rows=100):
     for page in iter_awards(filters, max_pages=(max_rows + 99) // 100):
         rows.extend(page)
     return rows[:max_rows]
+
+
+def subagency_names(filters):
+    """Every DoD buying organization (Navy, DLA, Missile Defense Agency ...) with spending in the filters."""
+    payload = post("/api/v2/search/spending_by_category/awarding_subagency/",
+                   {"filters": filters, "limit": 100, "page": 1})
+    return [r["name"] for r in payload.get("results", []) if r.get("name")]
+
+
+def parse_autocomplete(payload):
+    names, seen = [], set()
+    for r in payload.get("results", []):
+        n = (r.get("recipient_name") or "").strip()
+        if n and n.upper() not in seen:
+            seen.add(n.upper())
+            names.append(n)
+    return names
+
+
+def recipient_names(text, limit=8):
+    """Company names USAspending knows that contain the text (any agency, any size)."""
+    return parse_autocomplete(post("/api/v2/autocomplete/recipient/", {"search_text": text, "limit": limit}))
 
 
 def award_detail(generated_id, retries=None):

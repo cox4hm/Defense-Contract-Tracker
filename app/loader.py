@@ -4,9 +4,10 @@
     python -m app.loader --step details  # only read award pages that are still due
 
 An update runs these steps; a step that fails is logged and the others still run:
-    awards     Hampton Roads contracts above the size floor (all of them weekly, changes daily)
+    awards     every DoD contract nationwide above the size floor (all of them monthly, changes daily)
     details    each upcoming contract's own page: options, competition, set-aside, parent company
-    totals     monthly and yearly totals, and breakdowns by branch, industry, city and company
+    totals     monthly and yearly totals of every DoD contract dollar, and breakdowns by branch,
+               industry, state and company for each fiscal year
     kits       the DLA kit program, nationwide, and the suppliers behind it
     watchlist  every DoD contract for the companies on the watchlist
 """
@@ -22,27 +23,29 @@ from . import usaspending as api
 
 log = logging.getLogger("loader")
 
-STEPS = ["awards", "details", "totals", "kits", "watchlist"]
+# totals before details: the map and trends are ready as soon as the download finishes,
+# while thousands of contract pages are still being read
+STEPS = ["awards", "totals", "details", "kits", "watchlist"]
 
 SEARCH_COLS = ["generated_id", "award_id", "recipient_name", "recipient_uei", "recipient_hash", "description",
                "amount", "outlays", "start_date", "end_date", "last_modified", "awarding_subagency",
                "funding_subagency", "award_type", "naics_code", "naics_desc", "psc_code", "psc_desc",
-               "county_code", "city"]
+               "county_code", "city", "pop_state", "pop_country"]
 DETAIL_COLS = ["potential_end_date", "end_date", "base_and_all_options", "awarding_office", "competed_code",
                "competed", "offers", "set_aside_code", "set_aside", "pricing", "solicitation", "parent_name",
                "parent_hash", "small_business", "subaward_count"]
 
 
 def award_upsert(flag):
-    """flag: in_region | in_kits | None. A flag is only ever switched on here."""
-    cols = SEARCH_COLS + ([flag] if flag else []) + (["region_seen"] if flag == "in_region" else [])
+    """flag: in_scope | in_kits | None. A flag is only ever switched on here."""
+    cols = SEARCH_COLS + ([flag] if flag else []) + (["scope_seen"] if flag == "in_scope" else [])
     updates = [f"{c} = EXCLUDED.{c}" for c in SEARCH_COLS[1:]]
     if flag:
         updates.append(f"{flag} = true")
-    if flag == "in_region":
-        updates.append("region_seen = now()")
+    if flag == "in_scope":
+        updates.append("scope_seen = now()")
     template = "(" + ", ".join(
-        [f"%({c})s" for c in SEARCH_COLS] + (["true"] if flag else []) + (["now()"] if flag == "in_region" else [])
+        [f"%({c})s" for c in SEARCH_COLS] + (["true"] if flag else []) + (["now()"] if flag == "in_scope" else [])
     ) + ")"
     sql = (f"INSERT INTO awards ({', '.join(cols)}) VALUES %s ON CONFLICT (generated_id) DO UPDATE SET "
            + ", ".join(updates) + ", last_seen = now()")
@@ -61,8 +64,15 @@ def settings():
     return {r["key"]: r["value"] for r in db.query("SELECT key, value FROM settings")}
 
 
-def counties():
-    return [r["county_code"] for r in db.query("SELECT county_code FROM localities WHERE active ORDER BY name")]
+def set_setting(key, value):
+    db.execute("""INSERT INTO settings (key, value) VALUES (%s, %s)
+                  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (key, value))
+
+
+def refresh_views():
+    """Recompute company roll-ups and the tracked-contract table the dashboard reads."""
+    for view in ("mv_parents", "mv_scope"):
+        db.execute(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {view}")
 
 
 def fy_start(fy):
@@ -74,7 +84,10 @@ def fy_end(fy):
 
 
 def choose_mode(s):
-    """full if there's never been a complete download or the last one is older than full_refresh_days."""
+    """full if a nationwide download never finished (or one is half done), or the last one is older
+    than full_refresh_days; otherwise incremental."""
+    if s.get("full_started_at") or s.get("data_scope") != "nationwide":
+        return "full"
     last = db.one("""SELECT max(started_at) AS t FROM fetch_runs
                      WHERE mode = 'full' AND status IN ('ok', 'partial')""")["t"]
     if not last:
@@ -97,79 +110,122 @@ def progress(label, done, total, started):
 
 
 # ------------------------------------------------------------------ steps
+# One search can only be paged through its first 50,000 results. Searches bigger than this are
+# split: first by buying organization (Navy, Army ... no award is in two), then by date.
+CHUNK_ROWS = api.PAGE_CAP_ROWS - 5000
+
+
+def with_period(f, start, end):
+    period = dict(f["time_period"][0], start_date=str(start), end_date=str(end))
+    return dict(f, time_period=[period])
+
+
+def fetch_awards(f, take, label):
+    """Download every award matching the filters, splitting searches that are too big to page through."""
+    n = api.award_count(f)
+    if n == 0:
+        return 0
+    if n > CHUNK_ROWS:
+        period = f["time_period"][0]
+        start, end = date.fromisoformat(period["start_date"]), date.fromisoformat(period["end_date"])
+        if f["agencies"][0].get("tier") == "toptier":
+            return sum(fetch_awards(dict(f, agencies=[api.subtier(name)]), take, f"{label}, {name}")
+                       for name in api.subagency_names(f))
+        if end > start:
+            mid = start + (end - start) // 2
+            return (fetch_awards(with_period(f, start, mid), take, f"{label}, {start}–{mid}")
+                    + fetch_awards(with_period(f, mid + timedelta(days=1), end), take,
+                                   f"{label}, {mid + timedelta(days=1)}–{end}"))
+        log.warning("awards: %s has %s results in a single day; only the largest %s are kept",
+                    label, f"{n:,}", f"{api.PAGE_CAP_ROWS:,}")
+    for page in api.iter_awards(f):
+        take(page)
+    return n
+
+
 def step_awards(s, today, ctx):
     floor = float(s["award_floor"])
-    codes = counties()
     mode = ctx["mode"]
     seen, started = set(), time.time()
+    state = {"total": 0, "pages": 0}
 
     def take(page):
         new = [r for r in page if r["generated_id"] not in seen]
         seen.update(r["generated_id"] for r in new)
-        return save_awards(new, "in_region")
+        state["pages"] += 1
+        if state["pages"] % 25 == 0:
+            progress("awards", len(seen), state["total"], started)
+        return save_awards(new, "in_scope")
 
     if mode == "full":
+        # resume a download that was interrupted, or start a new one
+        begun = s.get("full_started_at") or db.one("SELECT now()::text AS t")["t"]
+        set_setting("full_started_at", begun)
         first_fy = api.fiscal_year(today) - int(s["history_years"]) + 1
-        total = api.award_count(api.contract_filters(fy_start(first_fy), today, counties=codes, min_amount=floor))
-        log.info("awards: %s Hampton Roads contracts of $%s or more since fiscal %d", f"{total:,}",
-                 f"{floor:,.0f}", first_fy)
-        complete = True
-        # one fiscal year at a time keeps every query small; an award active in several years
-        # comes back more than once and is saved once
-        for fy in range(first_fy, api.fiscal_year(today) + 1):
-            f = api.contract_filters(fy_start(fy), min(fy_end(fy), today), counties=codes, min_amount=floor)
-            pages = 0
-            for page in api.iter_awards(f, max_pages=int(s.get("max_award_pages", 400))):
-                take(page)
-                pages += 1
-                if pages % 10 == 0:
-                    progress("awards", len(seen), total, started)
-            if pages >= int(s.get("max_award_pages", 400)):
-                complete = False
-                log.warning("awards: fiscal %d hit the page limit; some contracts were skipped", fy)
-        progress("awards", len(seen), total, started)
-        if complete and seen:
-            # gone from the results (cancelled, or now recorded elsewhere): leave them out of the region
-            n = db.execute("UPDATE awards SET in_region = false WHERE in_region AND region_seen < %s",
-                           (ctx["started_at"],))
-            log.info("awards: %d no longer in Hampton Roads results", n)
+        fys = list(range(first_fy, api.fiscal_year(today) + 1))
+        per_fy = {fy: api.award_count(api.contract_filters(fy_start(fy), min(fy_end(fy), today), min_amount=floor))
+                  for fy in fys}
+        state["total"] = sum(per_fy.values())
+        log.info("awards: about %s DoD contracts of $%s or more since fiscal %d (one contract can count in "
+                 "several years); a first download takes one to two hours", f"{state['total']:,}", f"{floor:,.0f}",
+                 first_fy)
+        done = {r["key"] for r in db.query("SELECT key FROM load_chunks WHERE done_at >= %s::timestamptz", (begun,))}
+        for fy in fys:
+            f = api.contract_filters(fy_start(fy), min(fy_end(fy), today), min_amount=floor)
+            for name in api.subagency_names(f):
+                key = f"awards|{fy}|{name}|{int(floor)}"
+                if key in done:
+                    continue
+                n = fetch_awards(dict(f, agencies=[api.subtier(name)]), take, f"fiscal {fy}, {name}")
+                db.execute("""INSERT INTO load_chunks (key, rows) VALUES (%s, %s)
+                              ON CONFLICT (key) DO UPDATE SET rows = EXCLUDED.rows, done_at = now()""", (key, n))
+                log.info("awards: fiscal %d, %s: %s contracts", fy, name, f"{n:,}")
+        progress("awards", len(seen), state["total"], started)
+        # gone from the results (cancelled, or now below the floor): no longer tracked
+        n = db.execute("UPDATE awards SET in_scope = false WHERE in_scope AND (scope_seen IS NULL OR scope_seen < %s::timestamptz)",
+                       (begun,))
+        log.info("awards: %d no longer in the results", n)
+        db.execute("DELETE FROM load_chunks WHERE done_at < %s::timestamptz", (begun,))
+        db.execute("DELETE FROM settings WHERE key = 'full_started_at'")
+        set_setting("data_scope", "nationwide")
     else:
         last = db.one("""SELECT max(started_at)::date AS d FROM fetch_runs
                          WHERE mode IN ('full', 'incremental') AND status IN ('ok', 'partial')""")["d"]
         if isinstance(last, str):
             last = date.fromisoformat(last[:10])
         since = (last or today) - timedelta(days=2)        # overlap so nothing falls between runs
-        f = api.contract_filters(since, today, counties=codes, min_amount=floor, date_type="last_modified_date")
-        for page in api.iter_awards(f, max_pages=100):
-            take(page)
+        f = api.contract_filters(since, today, min_amount=floor, date_type="last_modified_date")
+        fetch_awards(f, take, f"changed since {since}")
         log.info("awards: %d changed since %s", len(seen), since)
+    refresh_views()
     return len(seen)
 
 
 def detail_candidates(s, limit):
-    """Award pages to read: upcoming contracts, the 50 largest, and one per sizable company (for its
-    parent company) that were never read, or that changed since they were read. Biggest first, so the
-    dashboard fills in the important ones first."""
+    """Award pages to read: contracts ending soon above detail_floor, the 200 largest, and one per
+    sizable company (for its parent company), that were never read or changed since they were read.
+    Biggest first, so the dashboard fills in the important ones first."""
     return [r["generated_id"] for r in db.query("""
-        WITH top AS (SELECT generated_id FROM awards WHERE in_region ORDER BY amount DESC NULLS LAST LIMIT 50),
+        WITH top AS (SELECT generated_id FROM awards WHERE in_scope ORDER BY amount DESC NULLS LAST LIMIT 200),
         -- one award per company that has none read yet: its page names the parent company,
         -- so all of that company's contracts roll up correctly
+        big AS (SELECT recipient_hash FROM awards WHERE in_scope AND recipient_hash IS NOT NULL
+                GROUP BY recipient_hash HAVING sum(amount) >= 250e6),
         unknown_parent AS (
-            SELECT DISTINCT ON (recipient_hash) generated_id FROM awards a
-            WHERE in_region AND recipient_hash IS NOT NULL
-              AND recipient_hash IN (SELECT recipient_hash FROM awards WHERE in_region
-                                     GROUP BY recipient_hash HAVING sum(amount) >= 25e6)
+            SELECT DISTINCT ON (a.recipient_hash) a.generated_id FROM awards a JOIN big USING (recipient_hash)
+            WHERE a.in_scope
               AND NOT EXISTS (SELECT 1 FROM awards b WHERE b.recipient_hash = a.recipient_hash AND b.detail_at IS NOT NULL)
-            ORDER BY recipient_hash, amount DESC NULLS LAST)
+            ORDER BY a.recipient_hash, a.amount DESC NULLS LAST)
         SELECT generated_id FROM awards
-        WHERE in_region
+        WHERE in_scope
           AND (detail_at IS NULL OR last_modified > detail_at::date)
           AND ((end_date >= current_date - 30
-                AND end_date < current_date + make_interval(months => %s))
+                AND end_date < current_date + make_interval(months => %s)
+                AND amount >= %s)
                OR generated_id IN (SELECT generated_id FROM top)
                OR generated_id IN (SELECT generated_id FROM unknown_parent))
         ORDER BY amount DESC NULLS LAST
-        LIMIT %s""", (int(s["runway_months"]), limit))]
+        LIMIT %s""", (int(s["runway_months"]), float(s.get("detail_floor", 0)), limit))]
 
 
 DETAIL_UPDATE = ("UPDATE awards SET " + ", ".join(
@@ -203,11 +259,14 @@ def step_details(s, today, ctx):
         d["gid"] = gid
         db.execute(DETAIL_UPDATE, d)
         done += 1
+        if done % 1000 == 0:
+            refresh_views()         # let the dashboard show what's been read so far
         if done % 250 == 0:
             time.sleep(20)          # a short break every 250 pages keeps USAspending from cutting us off
         competed_seen += d["competed"] is not None
         if done % 100 == 0:
             progress("details", done, len(todo), started)
+    refresh_views()
     log.info("details: %d read, %d no longer on USAspending", done, missing)
     check = detail_check(done, competed_seen)
     if check:
@@ -229,34 +288,35 @@ MONTH_UPSERT = """INSERT INTO monthly_totals VALUES (%s, %s, %s)
                   ON CONFLICT (series, month) DO UPDATE SET amount = EXCLUDED.amount"""
 
 
+CATEGORIES = (  # (stored as, USAspending category, how many to keep, small businesses only)
+    ("branch", "awarding_subagency", 40, False), ("naics", "naics", 50, False), ("psc", "psc", 25, False),
+    ("state", "state_territory", 60, False), ("recipient", "recipient", 50, False),
+    ("sb_recipient", "recipient", 25, True))
+
+
 def step_totals(s, today, ctx):
-    codes = counties()
-    first_fy = api.fiscal_year(today) - int(s["history_years"]) + 1
-    stmts = [("DELETE FROM monthly_totals WHERE series = 'region'", None),
-             ("DELETE FROM fy_totals WHERE series IN ('region', 'small_business')", None)]
+    """Every DoD contract dollar, nationwide, including the many orders below the size floor:
+    monthly and yearly totals, and breakdowns for each fiscal year."""
+    first_fy = api.fiscal_year(today) - int(s.get("trend_years") or s["history_years"]) + 1
+    stmts = [("DELETE FROM monthly_totals WHERE series = 'dod'", None),
+             ("DELETE FROM fy_totals WHERE series IN ('dod', 'small_business')", None)]
     # one fiscal year per request: small queries are far less likely to time out than a five-year one
     for fy in range(first_fy, api.fiscal_year(today) + 1):
-        region = api.contract_filters(fy_start(fy), min(fy_end(fy), today), counties=codes)
-        months = [(m, a) for m, a in api.spending_over_time(region, "month") if fy_start(fy) <= m <= today and m <= fy_end(fy)]
-        stmts += [(MONTH_UPSERT, ("region", m, a)) for m, a in months]
-        stmts.append(("INSERT INTO fy_totals VALUES ('region', %s, %s)", (fy, sum(a for _, a in months))))
-        small = dict(region, recipient_type_names=["small_business"])
+        f = api.contract_filters(fy_start(fy), min(fy_end(fy), today))
+        months = [(m, a) for m, a in api.spending_over_time(f, "month") if fy_start(fy) <= m <= today and m <= fy_end(fy)]
+        stmts += [(MONTH_UPSERT, ("dod", m, a)) for m, a in months]
+        stmts.append(("INSERT INTO fy_totals VALUES ('dod', %s, %s)", (fy, sum(a for _, a in months))))
+        small = dict(f, recipient_type_names=["small_business"])
         stmts.append(("INSERT INTO fy_totals VALUES ('small_business', %s, %s)",
                       (fy, sum(a for k, a in api.spending_over_time(small, "fiscal_year") if k == fy))))
-
-    # breakdowns for the last complete fiscal year and the one before (for comparison)
-    full_fy = db.one("SELECT last_full_fy() AS y")["y"]
-    for fy in (full_fy - 1, full_fy):
-        f = api.contract_filters(fy_start(fy), fy_end(fy), counties=codes)
         stmts.append(("DELETE FROM category_totals WHERE fiscal_year = %s", (fy,)))
-        for cat, api_cat, flt, limit in (
-                ("branch", "awarding_subagency", f, 15), ("naics", "naics", f, 25), ("psc", "psc", f, 25),
-                ("county", "county", f, 20), ("recipient", "recipient", f, 25),
-                ("sb_recipient", "recipient", dict(f, recipient_type_names=["small_business"]), 25)):
+        for cat, api_cat, limit, sb_only in CATEGORIES:
+            flt = dict(f, recipient_type_names=["small_business"]) if sb_only else f
             for r in api.spending_by_category(api_cat, flt, limit):
                 stmts.append(("""INSERT INTO category_totals VALUES (%s, %s, %s, %s, %s)
                                  ON CONFLICT (category, fiscal_year, name) DO UPDATE SET amount = EXCLUDED.amount""",
                               (cat, fy, r["code"] or "", r["name"], r["amount"])))
+        log.info("totals: fiscal %d done", fy)
     return db.run_many(stmts)
 
 

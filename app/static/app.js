@@ -9,9 +9,13 @@ const BRANCH_NAME = { "DLA": "Defense Logistics Agency", "DISA": "Defense Inform
                       "Other DoD": "Other Defense agencies" };
 const color = (branch) => `var(${BRANCH_VAR[branch] || "--other"})`;
 
-const state = { window: 24, size: 0, comp: "", q: "", branches: new Set(Object.keys(BRANCH_VAR)),
-                sort: "final_end", shown: 25 };
-let DATA = null;
+const ALL_BRANCHES = Object.keys(BRANCH_VAR);
+const state = { place: new URLSearchParams(location.search).get("place") || "", window: 24, size: 0, comp: "", q: "",
+                branches: new Set(ALL_BRANCHES), sort: "final_end", shown: 25 };
+let OV = null;        // /api/overview for the current place
+let RW = null;        // /api/runway: the swarm (largest contracts) and the table page
+let ROWS = [];        // table rows loaded so far
+let TRENDS = null;
 
 /* ------------------------------------------------------------------ text helpers */
 function el(tag, attrs = {}, ...kids) {
@@ -99,31 +103,55 @@ function matches(r) {
   return true;
 }
 
+/* ------------------------------------------------------------------ place */
+const placeQS = () => (state.place ? `place=${encodeURIComponent(state.place)}` : "");
+const withPlace = (url) => url + (state.place ? (url.includes("?") ? "&" : "?") + placeQS() : "");
+const PLACE_PHRASE = { "": "across the US", hr: "in Hampton Roads", abroad: "performed outside the US" };
+function placePhrase(o) { return PLACE_PHRASE[state.place] || `in ${o.place_name}`; }
+
+function renderPlacePicker(o) {
+  const sel = $("f-place");
+  const keep = sel.value || state.place;
+  sel.replaceChildren(
+    el("option", { value: "", text: "All of the US (and abroad)" }),
+    el("option", { value: "hr", text: "Hampton Roads, Virginia" }),
+    el("optgroup", { label: "States" }, o.places.map((p) => el("option", { value: p.code, text: `${p.name} (${num(p.n)} ending)` }))),
+    el("option", { value: "abroad", text: "Outside the US" }));
+  sel.value = keep;
+}
+
 /* ------------------------------------------------------------------ hero */
 function renderHero(o) {
   const h = o.headline;
   const n = Number(h.runway_count || 0);
   const end = new Date(); end.setMonth(end.getMonth() + o.runway_months);
-  if (!n) {
+  $("place-label").textContent = state.place ? o.place_name : "Every DoD contract, nationwide";
+  if (!n && !state.place) {
     $("headline").textContent = "No contract data yet.";
-    $("subline").textContent = "The first download is running. It takes about 30 minutes; refresh the page to see progress.";
-    return;
+    $("subline").textContent = "The first nationwide download is running. It takes one to two hours; the page fills in as it goes.";
+  } else {
+    $("headline").replaceChildren(
+      el("span", { class: "amt", text: money(h.runway_amount) }),
+      `of Defense contract work ${placePhrase(o)} comes up for renewal in the next ${o.runway_months === 24 ? "two years" : o.runway_months + " months"}.`);
+    const parts = [`${num(n)} contracts of ${money(o.floor)} or more reach their final end date, options included, by ` +
+                   `${MONTHS[end.getMonth()]} ${end.getFullYear()}; ${num(h.next6_count)} of them (${money(h.next6_amount)}) within six months.`];
+    if (Number(h.detailed) >= 20) {
+      parts.push(`Of those read in full, ${Math.round(100 * h.sole_source / h.detailed)}% weren't competed the last time and ` +
+                 `${Math.round(100 * h.set_aside / h.detailed)}% were set aside for small businesses.`);
+    }
+    $("subline").textContent = parts.join(" ");
   }
-  $("headline").replaceChildren(
-    el("span", { class: "amt", text: money(h.runway_amount) }),
-    `of Hampton Roads defense work comes up for renewal in the next ${o.runway_months === 24 ? "two years" : o.runway_months + " months"}.`);
-  const parts = [`${num(n)} contracts reach their final end date, options included, by ${MONTHS[end.getMonth()]} ${end.getFullYear()}; ` +
-                 `${num(h.next6_count)} of them (${money(h.next6_amount)}) within six months.`];
-  if (Number(h.detailed) >= 20) {
-    parts.push(`${Math.round(100 * h.sole_source / h.detailed)}% weren't competed the last time, and ` +
-               `${Math.round(100 * h.set_aside / h.detailed)}% were set aside for small businesses.`);
-  }
-  $("subline").textContent = parts.join(" ");
   const run = o.last_run;
   const upd = run ? fullDate(run.finished_at) : "never";
   const pending = Number(h.details_pending);
-  $("fresh").textContent = `Updated ${upd} from USAspending.gov. Defense contracts appear about ${Math.round(o.lag_days / 30)} months after signing.` +
-    (pending ? ` Still reading ${num(pending)} contract pages; figures will sharpen as they arrive.` : "");
+  const notes = [`Updated ${upd} from USAspending.gov, covering ${num(h.scope_awards)} Defense contracts nationwide.`,
+                 `Contracts appear about ${Math.round(o.lag_days / 30)} months after signing.`];
+  if (!o.running && !o.nationwide_ready) notes.push("The first nationwide download starts when the app starts; until it finishes, only the contracts already loaded are shown.");
+  if (o.running) notes.push(o.running.mode === "full" && !o.nationwide_ready
+    ? "The first nationwide download is still running; figures grow as it goes."
+    : "An update is running now.");
+  else if (pending) notes.push(`Still reading ${num(pending)} contract pages; figures sharpen as they arrive.`);
+  $("fresh").textContent = notes.join(" ");
 }
 
 /* ------------------------------------------------------------------ branch chips */
@@ -131,19 +159,20 @@ function renderChips() {
   const box = $("branch-chips");
   box.replaceChildren();
   const counts = {};
-  for (const r of DATA.runway) counts[r.branch] = (counts[r.branch] || 0) + 1;
-  for (const b of Object.keys(BRANCH_VAR)) {
+  for (const r of RW.branch_counts || []) counts[r.branch] = Number(r.n);
+  for (const b of ALL_BRANCHES) {
     if (!counts[b]) continue;
     const chip = el("button", { type: "button", class: "chip", "aria-pressed": String(state.branches.has(b)),
                                 title: BRANCH_NAME[b] || b },
       el("span", { class: "dot", style: `background:${color(b)}` }), b, el("span", { class: "n", text: num(counts[b]) }));
     chip.addEventListener("click", () => {
       // first click isolates a branch; clicking the only selected one shows them all again
-      const all = state.branches.size === Object.keys(BRANCH_VAR).length;
+      const all = state.branches.size === ALL_BRANCHES.length;
       if (all) state.branches = new Set([b]);
-      else if (state.branches.has(b) && state.branches.size === 1) state.branches = new Set(Object.keys(BRANCH_VAR));
+      else if (state.branches.has(b) && state.branches.size === 1) state.branches = new Set(ALL_BRANCHES);
       else state.branches.has(b) ? state.branches.delete(b) : state.branches.add(b);
-      update();
+      if (!state.branches.size) state.branches = new Set(ALL_BRANCHES);
+      loadTable(true);
     });
     box.appendChild(chip);
   }
@@ -156,12 +185,15 @@ function radiusScale(maxAmt, k) { return (v) => Math.max(3, 24 * k * Math.sqrt(M
 function renderStrip() {
   const box = $("strip");
   box.replaceChildren();
-  const rows = DATA.runway;
-  if (!rows.length) return;
+  const rows = RW.swarm || [];
+  $("swarm-note").textContent = rows.length < Number(RW.swarm_total)
+    ? `Showing the ${num(rows.length)} largest of ${num(RW.swarm_total)} contracts; pick a place or a size to see the rest. The table lists all of them.`
+    : "";
+  if (!rows.length) { box.appendChild(el("p", { class: "empty", text: "No contracts end in this window here." })); STRIP = null; return; }
   const W = Math.max(box.clientWidth || 900, 320);
   const small = W < 600;
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const end = new Date(today); end.setMonth(end.getMonth() + DATA.runway_months);
+  const end = new Date(today); end.setMonth(end.getMonth() + OV.runway_months);
   const m = { l: 6, r: 6 };
   const x = (d) => m.l + (W - m.l - m.r) * (d - today) / (end - today);
   const maxAmt = Math.max(...rows.map((r) => Number(r.amount) || 0), 1);
@@ -208,7 +240,7 @@ function renderStrip() {
   }
   add(svg, "line", { x1: m.l, x2: W - m.r, y1: H - 22, y2: H - 22, class: "axis" });
   const every = small ? 6 : 3;
-  for (let i = 0; i <= DATA.runway_months; i += 1) {
+  for (let i = 0; i <= OV.runway_months; i += 1) {
     const d = new Date(today.getFullYear(), today.getMonth() + i, 1);
     if (d < today || d > end) continue;
     const xx = x(d);
@@ -233,6 +265,7 @@ function renderStrip() {
     circles.push([c, p.row]);
   }
   box.appendChild(svg);
+  if (!CST_REDUCED()) { svg.classList.add("enter"); requestAnimationFrame(() => requestAnimationFrame(() => svg.classList.remove("enter"))); }
   STRIP = { circles, R: radiusScale(maxAmt, k * (small ? 0.75 : 1)) };
   // size key, same scale as the circles
   const key = $("sizekey");
@@ -254,37 +287,64 @@ function lastTime(r) {
   return el("span", {}, kids);
 }
 
-function renderTable(rows) {
+const CST_REDUCED = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function tableRow(r) {
+  const tr = el("tr", { class: "click", tabindex: "0" },
+    el("td", { class: "when nowrap" }, monthYear(r.final_end), el("small", { text: fromNow(r.days_left) })),
+    el("td", {}, el("span", { class: "co", text: nice(r.company) }),
+       el("span", { class: "desc", text: [sentence(r.description) || r.award_id, placeShort(r)].filter(Boolean).join(" · ") })),
+    el("td", { class: "hide-sm nowrap" }, el("span", { class: "dot", style: `background:${color(r.branch)}` }), " ", r.branch),
+    el("td", { class: "r num nowrap", text: money(r.amount) }),
+    el("td", { class: "hide-sm" }, lastTime(r)));
+  tr.addEventListener("click", () => openAward(r.id));
+  tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openAward(r.id); } });
+  return tr;
+}
+function placeShort(r) {
+  if (state.place && state.place !== "abroad") return r.city ? nice(r.city) : "";
+  if (r.pop_state) return r.city ? `${nice(r.city)}, ${r.pop_state}` : r.pop_state;
+  return "Outside the US";
+}
+
+function renderTable() {
   const tb = document.querySelector("#runway-table tbody");
-  tb.replaceChildren();
-  const sorted = [...rows].sort(state.sort === "amount" ? (a, b) => b.amount - a.amount
-                                                         : (a, b) => (a.final_end < b.final_end ? -1 : a.final_end > b.final_end ? 1 : b.amount - a.amount));
-  for (const r of sorted.slice(0, state.shown)) {
-    const tr = el("tr", { class: "click", tabindex: "0" },
-      el("td", { class: "when nowrap" }, monthYear(r.final_end), el("small", { text: fromNow(r.days_left) })),
-      el("td", {}, el("span", { class: "co", text: nice(r.company) }),
-         el("span", { class: "desc", text: sentence(r.description) || r.award_id })),
-      el("td", { class: "hide-sm nowrap" }, el("span", { class: "dot", style: `background:${color(r.branch)}` }), " ", r.branch),
-      el("td", { class: "r num nowrap", text: money(r.amount) }),
-      el("td", { class: "hide-sm" }, lastTime(r)));
-    tr.addEventListener("click", () => openAward(r.id));
-    tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openAward(r.id); } });
-    tb.appendChild(tr);
-  }
-  if (!rows.length) tb.appendChild(el("tr", {}, el("td", { colspan: "5", class: "empty", text: "No contracts match these filters." })));
-  const total = rows.reduce((s, r) => s + Number(r.amount || 0), 0);
-  $("table-note").textContent = `Showing ${num(Math.min(state.shown, rows.length))} of ${num(rows.length)} contracts (${money(total)} obligated).`;
-  $("more").hidden = rows.length <= state.shown;
+  tb.replaceChildren(...ROWS.map(tableRow));
+  const sm = RW.summary;
+  if (!ROWS.length) tb.appendChild(el("tr", {}, el("td", { colspan: "5", class: "empty", text: "No contracts match these filters." })));
+  $("table-note").textContent = `Showing ${num(ROWS.length)} of ${num(sm.n)} contracts (${money(sm.amount)} obligated).`;
+  $("more").hidden = ROWS.length >= Number(sm.n);
+}
+
+function runwayQuery(extra = {}) {
+  const p = new URLSearchParams({ window: state.window, size: state.size, sort: state.sort, ...extra });
+  if (state.place) p.set("place", state.place);
+  if (state.comp) p.set("comp", state.comp);
+  if (state.q) p.set("q", state.q);
+  if (state.branches.size < ALL_BRANCHES.length) p.set("branches", [...state.branches].join(","));
+  return "/api/runway?" + p;
+}
+
+// swarm=true when the place, window or size change (new circles); otherwise only the table and the dimming
+let tableSeq = 0;
+async function loadTable(swarm = false) {
+  const seq = ++tableSeq;
+  const data = await getJSON(runwayQuery({ offset: 0, limit: 25, swarm: swarm ? 1 : 0 }));
+  if (seq !== tableSeq) return;                 // a newer request is on its way
+  if (swarm) RW = data;
+  else RW = { ...RW, rows: data.rows, summary: data.summary };
+  ROWS = data.rows;
+  if (swarm) { renderChips(); renderStrip(); }
+  update();
 }
 
 function update() {
-  const rows = DATA.runway.filter(matches);
   if (STRIP) for (const [c, r] of STRIP.circles) c.classList.toggle("dim", !matches(r));
   for (const chip of $("branch-chips").children) {
     const b = chip.childNodes[1].textContent;
     chip.setAttribute("aria-pressed", String(state.branches.has(b)));
   }
-  renderTable(rows);
+  renderTable();
 }
 
 function wireFilters() {
@@ -292,22 +352,27 @@ function wireFilters() {
     b.addEventListener("click", () => {
       state.window = Number(b.dataset.v);
       for (const o of $("f-window").querySelectorAll("button")) o.setAttribute("aria-pressed", String(o === b));
-      update();
+      loadTable(true);
     });
   }
-  $("f-size").addEventListener("change", (e) => { state.size = Number(e.target.value); update(); });
-  $("f-comp").addEventListener("change", (e) => { state.comp = e.target.value; update(); });
+  $("f-size").addEventListener("change", (e) => { state.size = Number(e.target.value); loadTable(true); });
+  $("f-comp").addEventListener("change", (e) => { state.comp = e.target.value; loadTable(); });
   let t;
-  $("f-q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { state.q = e.target.value.trim().toLowerCase(); update(); }, 150); });
-  $("more").addEventListener("click", () => { state.shown += 25; update(); });
+  $("f-q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { state.q = e.target.value.trim().toLowerCase(); loadTable(); }, 250); });
+  $("more").addEventListener("click", async () => {
+    const data = await getJSON(runwayQuery({ offset: ROWS.length, limit: 25 }));
+    ROWS = ROWS.concat(data.rows);
+    renderTable();
+  });
   for (const b of document.querySelectorAll("#runway-table th button")) {
     b.addEventListener("click", () => {
       state.sort = b.dataset.sort;
       for (const o of document.querySelectorAll("#runway-table th button")) o.removeAttribute("aria-sort");
       b.setAttribute("aria-sort", state.sort === "amount" ? "descending" : "ascending");
-      update();
+      loadTable();
     });
   }
+  $("f-place").addEventListener("change", (e) => setPlace(e.target.value));
 }
 
 /* ------------------------------------------------------------------ drawer */
@@ -386,7 +451,8 @@ async function openAward(id) {
       fact("Set-aside", a.set_aside ? sentence(a.set_aside.replace(/\.$/, "")) : (a.has_detail ? "None stated" : "–")),
       fact("Pricing", a.pricing ? sentence(a.pricing) : "–"),
       fact("Buying office", a.awarding_office ? nice(a.awarding_office) : (a.awarding_subagency || "–")),
-      fact("Work performed in", a.locality || nice(a.city || "") || "–"),
+      fact("Work performed in", a.locality ? `${a.locality}, Virginia`
+           : [nice(a.city || ""), a.state_name].filter(Boolean).join(", ") || (a.pop_country && a.pop_country !== "USA" ? `Outside the US (${a.pop_country})` : "–")),
       fact("Industry", a.naics_desc ? sentence(a.naics_desc) : "–", a.sector),
       fact("What's bought", a.psc_desc ? sentence(a.psc_desc) : "–"),
       fact("Contract number", a.award_id),
@@ -402,18 +468,21 @@ async function openCompany(key) {
   let c;
   try { c = await getJSON("/api/company/" + encodeURIComponent(key)); }
   catch { return; }
-  const branchBox = el("div");
+  const branchBox = el("div"), stateBox = el("div"), yearBox = el("div", { class: "chart" });
   openDrawer([
-    el("div", { class: "d-top" }, el("span", { class: "kind", text: "Company profile · Hampton Roads work" }), closeBtn()),
+    el("div", { class: "d-top" }, el("span", { class: "kind", text: "Company profile · nationwide" }), closeBtn()),
     el("h2", { id: "d-title", text: nice(c.company) }),
     el("p", { class: "lede", text: [c.main_industry ? sentence(c.main_industry) : null,
-                                    c.main_city ? `mostly in ${nice(c.main_city)}` : null,
                                     c.small_business ? "small business" : null].filter(Boolean).join(" · ") }),
     el("div", { class: "big3" },
-      el("div", {}, el("div", { class: "figure", text: money(c.amount) }), el("small", { text: "obligated on contracts active in the last five years" })),
-      el("div", {}, el("div", { class: "figure", text: num(c.awards) }), el("small", { text: "contracts of $1M and up" })),
+      el("div", {}, el("div", { class: "figure", text: money(c.amount) }), el("small", { text: "obligated on its tracked contracts (active in the last five years)" })),
+      el("div", {}, el("div", { class: "figure", text: num(c.awards) }), el("small", { text: `contracts of ${money(OV.floor)} and up` })),
       el("div", {}, el("div", { class: "figure", text: money(c.ending_amount) }), el("small", { text: `on ${num(c.ending)} contracts ending in the next two years` }))),
+    el("p", {}, el("button", { type: "button", class: "btn", text: "See every Defense contract to this company, any size",
+                               onclick: () => openLive(c.main_name || c.company) })),
+    el("h3", { text: "New contracts by the fiscal year they started" }), yearBox,
     el("h3", { text: "Who buys from them" }), branchBox,
+    el("h3", { text: "Where the work is done" }), stateBox,
     c.subsidiaries.length > 1 ? el("h3", { text: "Registered as" }) : null,
     c.subsidiaries.length > 1 ? miniList(c.subsidiaries, () => {}, (r) => money(r.amount)) : null,
     el("h3", { text: "Contracts ending in the next two years" }),
@@ -423,6 +492,77 @@ async function openCompany(key) {
   ], "company=" + encodeURIComponent(key));
   Viz.hbars(branchBox, c.by_branch.map((b) => ({ label: BRANCH_NAME[b.branch] || b.branch, value: b.amount,
                                                 note: `${num(b.awards)} contracts` })), { format: money });
+  Viz.hbars(stateBox, c.by_state.map((b) => ({ label: b.name, value: b.amount, note: `${num(b.awards)} contracts` })),
+            { format: money, alt: true });
+  Viz.columns(yearBox, { values: c.new_by_year.map((r) => Number(r.amount)), labels: c.new_by_year.map((r) => Charts.fyLabel(r.fy)),
+                         tooltips: c.new_by_year.map((r) => [money(r.amount), `Fiscal ${r.fy}`, `${num(r.awards)} new contracts`]),
+                         axisFormat: money, height: 170, aria: "New contracts by fiscal year" });
+}
+
+/* ------------------------------------------------------------------ any company, live */
+async function openLive(name) {
+  openDrawer([el("div", { class: "d-top" }, el("span", { class: "kind", text: "Every Defense contract · from USAspending.gov" }), closeBtn()),
+              el("h2", { id: "d-title", text: nice(name) }),
+              el("p", { class: "lede", text: "Looking this company up on USAspending.gov…" })]);
+  let d;
+  try { d = await getJSON("/api/lookup?name=" + encodeURIComponent(name)); }
+  catch { d = { error: "USAspending.gov didn't answer. Try again in a minute." }; }
+  if (d.error) { $("d-inner").querySelector(".lede").textContent = d.error; return; }
+  const yearBox = el("div", { class: "chart" }), branchBox = el("div");
+  const total = d.by_fy.reduce((s, r) => s + Number(r.amount), 0);
+  openDrawer([
+    el("div", { class: "d-top" }, el("span", { class: "kind", text: "Every Defense contract · from USAspending.gov" }), closeBtn()),
+    el("h2", { id: "d-title", text: nice(d.name) }),
+    el("p", { class: "lede", text: d.count
+      ? `${num(d.count)} Defense contracts and orders of any size since ${fullDate(d.since)} to companies whose name contains "${d.name}", ${money(total)} obligated in all.`
+      : `No Defense prime contracts since ${fullDate(d.since)} under this name. The company may work as a subcontractor or be registered under another name.` }),
+    d.count ? el("h3", { text: "Obligated by fiscal year" }) : null, yearBox,
+    d.count ? el("h3", { text: "Who buys from them" }) : null, branchBox,
+    d.count ? el("h3", { text: `Largest ${Math.min(d.awards.length, 60)} contracts` }) : null,
+    d.count ? miniList(d.awards.map((a) => ({ ...a, final_end: a.end_date })), (r) => openAward(r.id)) : null,
+  ]);
+  if (!d.count) return;
+  Viz.columns(yearBox, { values: d.by_fy.map((r) => Number(r.amount)), labels: d.by_fy.map((r) => Charts.fyLabel(r.fy)),
+                         tooltips: d.by_fy.map((r) => [money(r.amount), `Fiscal ${r.fy}`]), axisFormat: money, height: 170,
+                         aria: "Obligations by fiscal year" });
+  Viz.hbars(branchBox, d.by_branch.map((b) => ({ label: b.name, value: b.amount })), { format: money });
+}
+
+/* ------------------------------------------------------------------ a state */
+async function openState(code) {
+  let s;
+  try { s = await getJSON("/api/state/" + code); }
+  catch { return; }
+  const years = s.years.filter((y) => TRENDS && y.fiscal_year <= TRENDS.fys[TRENDS.fys.length - 1]);
+  const last = years.filter((y) => !TRENDS || y.fiscal_year <= TRENDS.last_full_fy).slice(-1)[0];
+  const yearBox = el("div", { class: "chart" }), branchBox = el("div"), cityBox = el("div");
+  const waiting = !OV.nationwide_ready && !years.length;
+  openDrawer([
+    el("div", { class: "d-top" }, el("span", { class: "kind", text: "State profile" }), closeBtn()),
+    el("h2", { id: "d-title", text: s.name }),
+    el("p", { class: "lede", text: waiting ? WAITING
+      : last ? `${money(last.amount)} in Defense contracts in fiscal ${last.fiscal_year}, #${last.rank} among states and territories.` : "" }),
+    el("div", { class: "big3" },
+      el("div", {}, el("div", { class: "figure", text: money(s.runway.amount) }), el("small", { text: `on ${num(s.runway.n)} contracts ending in the next two years` })),
+      el("div", {}, el("div", { class: "figure", text: last ? `#${last.rank}` : "–" }), el("small", { text: "rank by Defense contract dollars" })),
+      el("div", {}, el("button", { type: "button", class: "btn primary", text: `Show ${s.name} on this page`,
+                                   onclick: () => { drawer().close(); setPlace(code); document.getElementById("runway").scrollIntoView({ behavior: CST_REDUCED() ? "auto" : "smooth" }); } }))),
+    el("h3", { text: "Every Defense contract dollar, by fiscal year" }), yearBox,
+    el("h3", { text: "Who buys there (contracts still running)" }), branchBox,
+    el("h3", { text: "Largest contractors there" }),
+    miniList(s.companies.map((c) => ({ ...c, name: c.company })), (r) => openCompany(r.key)),
+    el("h3", { text: "Largest contracts ending soon" }),
+    miniList(s.ending, (r) => openAward(r.id)),
+    el("h3", { text: "Cities with the most work" }), cityBox,
+  ], "state=" + code);
+  Viz.columns(yearBox, { values: years.map((y) => Number(y.amount)), labels: years.map((y) => Charts.fyLabel(y.fiscal_year)),
+                         faded: years.map((y) => TRENDS && y.fiscal_year > TRENDS.last_full_fy),
+                         tooltips: years.map((y) => [money(y.amount), `Fiscal ${y.fiscal_year}`, `#${y.rank} among states`]),
+                         axisFormat: money, height: 170, aria: `${s.name} by fiscal year` });
+  Viz.hbars(branchBox, s.by_branch.map((b) => ({ label: BRANCH_NAME[b.branch] || b.branch, value: b.amount, note: `${num(b.awards)} contracts` })),
+            { format: money });
+  Viz.hbars(cityBox, s.cities.map((c) => ({ label: nice(c.name), value: c.amount, note: `${num(c.awards)} contracts` })),
+            { format: money, alt: true });
 }
 
 /* ------------------------------------------------------------------ what changed */
@@ -444,6 +584,37 @@ function renderFeed(events) {
 }
 
 /* ------------------------------------------------------------------ companies */
+function wireSearch() {
+  const input = $("co-search"), out = $("co-results");
+  let t, seq = 0;
+  const close = () => { out.hidden = true; out.replaceChildren(); };
+  input.addEventListener("input", () => {
+    clearTimeout(t);
+    const q = input.value.trim();
+    if (q.length < 2) { close(); return; }
+    t = setTimeout(async () => {
+      const my = ++seq;
+      out.hidden = false;
+      out.replaceChildren(el("li", { class: "muted", text: "Searching…" }));
+      let r;
+      try { r = await getJSON("/api/search?q=" + encodeURIComponent(q)); } catch { r = { local: [], remote: [] }; }
+      if (my !== seq) return;
+      const items = [
+        ...r.local.map((c) => el("li", {}, el("button", { type: "button", onclick: () => { close(); openCompany(c.key); } },
+          el("span", { text: nice(c.company) }), el("small", { text: `${num(c.awards)} tracked contracts · ${money(c.amount)}` })))),
+        ...r.remote.map((n) => el("li", {}, el("button", { type: "button", onclick: () => { close(); openLive(n); } },
+          el("span", { text: nice(n) }), el("small", { text: "Look up every Defense contract (any size) on USAspending.gov" })))),
+      ];
+      out.replaceChildren(...(items.length ? items : [el("li", { class: "muted", text: "No company by that name." })]));
+    }, 250);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") close();
+    if (e.key === "Enter" && input.value.trim().length >= 2) { close(); openLive(input.value.trim()); }
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".co-search")) close(); });
+}
+
 function renderCompanies(list) {
   const box = $("co-list");
   box.replaceChildren();
@@ -452,7 +623,8 @@ function renderCompanies(list) {
     const row = el("button", { type: "button", class: "co-row" },
       el("span", { class: "rank", text: String(i + 1) }),
       el("span", { class: "nm" }, nice(c.company),
-         el("small", { text: [(c.branches || []).join(", "), c.main_industry ? sentence(c.main_industry) : null].filter(Boolean).join(" · ") })),
+         el("small", { text: [(c.branches || []).join(", "), c.main_industry ? sentence(c.main_industry) : null,
+                              !state.place && c.main_state ? `mostly ${c.main_state}` : null].filter(Boolean).join(" · ") })),
       el("span", {},
          el("span", { class: "bars", "aria-hidden": "true" }, el("i", { style: `width:${Math.min(100, 100 * c.ending_amount / Math.max(c.amount, 1))}%` })),
          el("span", { class: "share", text: `${Math.round(100 * c.ending_amount / Math.max(c.amount, 1))}% ending in two years` })),
@@ -467,8 +639,8 @@ function renderFlow(f) {
   const box = $("flow");
   box.replaceChildren();
   if (!f.links.length) { box.appendChild(el("p", { class: "empty", text: "Nothing to show yet." })); return; }
-  $("flow-intro").textContent = `${money(f.total)} obligated on ${num(f.companies)} companies' contracts that are still running, ` +
-    "from the branch that buys, to the kind of work, to the company that does it. Hover a band for its amount.";
+  $("flow-intro").textContent = `${money(f.total)} obligated on ${num(f.companies)} companies' contracts that are still running ` +
+    `(${f.place_name}), from the branch that buys, to the kind of work, to the company that does it. Hover a band for its amount.`;
   const W = Math.max(box.clientWidth, 760), H = 560;
   const cols = { b: 0, s: 1, c: 2 };
   const nodes = new Map();
@@ -573,23 +745,24 @@ function renderCalendar(m) {
 
 /* ------------------------------------------------------------------ small business */
 function renderSmall(m) {
-  const fy = m.fy_totals.filter((r) => r.region && r.small_business !== null);
+  const fy = m.fy_totals.filter((r) => r.total && r.small_business !== null);
   const last = fy.filter((r) => r.fiscal_year <= m.fiscal_year).slice(-1)[0];
   if (last) {
     $("small-intro").textContent = `In fiscal ${last.fiscal_year}, small businesses received ${money(last.small_business)} of the ` +
-      `${money(last.region)} in Defense contracts performed in Hampton Roads (${Math.round(100 * last.small_business / last.region)}%). ` +
-      "The federal government's goal is 23% nationwide.";
+      `${money(last.total)} the Defense Department obligated on contracts (${Math.round(100 * last.small_business / last.total)}%). ` +
+      "The federal government's goal across all agencies is 23%.";
   }
   Viz.columns($("sb-share"), {
-    values: fy.map((r) => 100 * r.small_business / r.region),
+    values: fy.map((r) => 100 * r.small_business / r.total),
     labels: fy.map((r) => `FY${String(r.fiscal_year).slice(2)}`),
     faded: fy.map((r) => r.fiscal_year > m.fiscal_year),
-    tooltips: fy.map((r) => [`${(100 * r.small_business / r.region).toFixed(1)}%`, `Fiscal ${r.fiscal_year}`,
-                             `${money(r.small_business)} of ${money(r.region)}${r.fiscal_year > m.fiscal_year ? " · still filling in" : ""}`]),
+    tooltips: fy.map((r) => [`${(100 * r.small_business / r.total).toFixed(1)}%`, `Fiscal ${r.fiscal_year}`,
+                             `${money(r.small_business)} of ${money(r.total)}${r.fiscal_year > m.fiscal_year ? " · still filling in" : ""}`]),
     axisFormat: (v) => `${Math.round(v)}%`, height: 220, aria: "Small business share by fiscal year",
-    max: Math.max(20, Math.ceil(Math.max(...fy.map((r) => 100 * r.small_business / r.region), 1) / 20) * 20),
+    max: Math.max(20, Math.ceil(Math.max(...fy.map((r) => 100 * r.small_business / r.total), 1) / 20) * 20),
   });
-  $("sb-fy").textContent = `Fiscal ${m.fiscal_year}, Hampton Roads work, by dollars obligated.`;
+  $("sb-fy").textContent = `Fiscal ${m.fiscal_year}, every Defense contract, by dollars obligated.`;
+  $("comp-note").textContent = `Contracts ending in the next two years (${m.place_name}) whose award page has been read.`;
   Viz.hbars($("sb-top"), (m.categories.sb_recipient || []).slice(0, 10).map((r) => ({ label: nice(r.name), value: r.amount })),
             { format: money });
   Viz.hbars($("competition"), m.competition.map((r) => ({ label: r.name, value: r.awards, note: money(r.amount) })),
@@ -658,36 +831,153 @@ function renderWatch(list) {
   }
 }
 
-/* ------------------------------------------------------------------ start */
+/* ------------------------------------------------------------------ the recompete wave, new contracts */
+const colorVar = (b) => BRANCH_VAR[b] || "--other";
+function branchKey(box) {
+  box.replaceChildren(...ALL_BRANCHES.map((b) => el("span", {}, el("span", { class: "dot", style: `background:${color(b)}` }), b)));
+}
+function renderWave(rows) {
+  const groups = Charts.wave($("wave"), rows, colorVar);
+  if (!groups.length) { $("wave-callout").textContent = ""; return; }
+  const top = groups.reduce((a, b) => (b.amount > a.amount ? b : a));
+  $("wave-callout").textContent = `The biggest quarter is fiscal ${top.fy} Q${top.q}: ${money(top.amount)} across ${num(top.n)} contracts.`;
+}
+function renderNew(rows) {
+  const groups = Charts.newAwards($("new-awards"), rows, colorVar);
+  const done = groups.filter((g) => !g.faded);
+  const last12 = done.slice(-12), prev12 = done.slice(-24, -12);
+  const sum = (gs) => gs.reduce((s, g) => s + Object.values(g.parts).reduce((a, b) => a + b, 0), 0);
+  const cnt = (gs) => gs.reduce((s, g) => s + Object.values(g.counts).reduce((a, b) => a + b, 0), 0);
+  $("new-callout").textContent = last12.length >= 6
+    ? `${num(cnt(last12))} new contracts worth ${money(sum(last12))} started in the last ${last12.length} complete months` +
+      (prev12.length === last12.length ? `, ${sum(last12) >= sum(prev12) ? "up" : "down"} from ${money(sum(prev12))} in the ${prev12.length} months before.` : ".")
+    : "";
+}
+
+/* ------------------------------------------------------------------ trends, map */
+let MAP_FY = null;
+const WAITING = "Waiting for the first nationwide download. Totals by state, branch and company arrive when it finishes (about one to two hours).";
+function renderTrends(t) {
+  TRENDS = t;
+  if (!t.fys.length) {
+    for (const id of ["map", "branch-sm", "pace", "bump", "industries", "map-top"]) $(id).replaceChildren(el("p", { class: "empty", text: WAITING }));
+    $("map-play").hidden = true;
+    return;
+  }
+  $("map-play").hidden = false;
+  const full = t.fys.indexOf(t.last_full_fy);
+  MAP_FY = full >= 0 ? full : t.fys.length - 1;
+  const seg = $("map-fy");
+  seg.replaceChildren(...t.fys.map((fy, i) => el("button", { type: "button", "aria-pressed": String(i === MAP_FY),
+    text: fy > t.last_full_fy ? `${Charts.fyLabel(fy)} so far` : Charts.fyLabel(fy),
+    onclick: () => { stopPlay(); showMapYear(i); } })));
+  showMapYear(MAP_FY);
+  Charts.branchMultiples($("branch-sm"), t, colorVar, (b) => BRANCH_NAME[b] || b);
+  Charts.pace($("pace"), t.monthly);
+  Charts.bump($("bump"), t, (c) => openCompany(c.key), nice);
+  Charts.industries($("industries"), t.industries, sentence);
+  const cur = t.fys[t.fys.length - 1];
+  const months = t.monthly.filter((r) => r.fiscal_year === cur);
+  const prev = t.monthly.filter((r) => r.fiscal_year === cur - 1).slice(0, months.length);
+  const sum = (rs) => rs.reduce((s, r) => s + Number(r.amount), 0);
+  if (months.length && prev.length) {
+    const a = sum(months), b = sum(prev);
+    $("pace-callout").textContent = `Fiscal ${cur} so far: ${money(a)}, ${a >= b ? "ahead of" : "behind"} last year's ${money(b)} at the same point` +
+      (months.some((r) => !r.complete) ? " (recent months are still filling in)." : ".");
+  }
+}
+function showMapYear(i) {
+  MAP_FY = i;
+  for (const [k, b] of [...$("map-fy").children].entries()) b.setAttribute("aria-pressed", String(k === i));
+  const ranked = Charts.map($("map"), TRENDS.states, TRENDS.fys, i, TRENDS.last_full_fy, openState);
+  const fy = TRENDS.fys[i];
+  Viz.hbars($("map-top"), ranked.slice(0, 10).map((s) => ({ label: s.name, value: s.values[i], key: s.code,
+    sub: i > 0 && s.values[i - 1] ? `${s.values[i] >= s.values[i - 1] ? "+" : "−"}${Math.abs(Math.round(100 * (s.values[i] - s.values[i - 1]) / s.values[i - 1]))}% from ${Charts.fyLabel(fy - 1)}` : "" })),
+    { format: money, onClick: openState });
+  $("map-top-h").textContent = `Top 10, fiscal ${fy}${fy > TRENDS.last_full_fy ? " so far" : ""}`;
+}
+let playing = null;
+function stopPlay() { if (playing) { clearInterval(playing); playing = null; $("map-play").textContent = "Play the years"; } }
+function wirePlay() {
+  $("map-play").addEventListener("click", () => {
+    if (playing) { stopPlay(); return; }
+    if (!TRENDS || !TRENDS.fys.length) return;
+    let i = 0;
+    showMapYear(i);
+    $("map-play").textContent = "Stop";
+    playing = setInterval(() => {
+      i += 1;
+      if (i >= TRENDS.fys.length) { stopPlay(); return; }
+      showMapYear(i);
+    }, 1100);
+  });
+}
+
+/* ------------------------------------------------------------------ the place, start */
+function placeJobs() {
+  return [
+    getJSON(withPlace("/api/companies")).then(renderCompanies),
+    getJSON(withPlace("/api/flow")).then(renderFlow),
+    getJSON(withPlace("/api/money")).then((m) => { renderCalendar(m); renderSmall(m); }),
+    getJSON(withPlace("/api/wave")).then(renderWave),
+    getJSON(withPlace("/api/new-awards")).then(renderNew),
+  ];
+}
+async function loadPlace() {
+  OV = await getJSON(withPlace("/api/overview"));
+  renderHero(OV);
+  renderPlacePicker(OV);
+  for (const n of document.querySelectorAll("[data-place-name]")) n.textContent = OV.place_name;
+  await loadTable(true);
+}
+async function setPlace(place) {
+  state.place = place;
+  $("f-place").value = place;
+  const url = new URL(location.href);
+  if (place) url.searchParams.set("place", place); else url.searchParams.delete("place");
+  history.replaceState(null, "", url.pathname + url.search + url.hash);
+  document.body.classList.add("loading");
+  try {
+    await loadPlace();
+    for (const r of await Promise.allSettled(placeJobs())) if (r.status === "rejected") console.warn(r.reason);
+  } finally { document.body.classList.remove("loading"); }
+}
+
 async function main() {
   wireFilters();
+  wireSearch();
+  wirePlay();
+  branchKey($("wave-key"));
+  branchKey($("new-key"));
   drawer().addEventListener("close", () => history.replaceState(null, "", location.pathname + location.search));
   drawer().addEventListener("click", (e) => { if (e.target === drawer()) drawer().close(); });
   try {
-    DATA = await getJSON("/api/overview");
+    await loadPlace();
   } catch (e) {
+    console.error(e);
     $("headline").textContent = "The data service isn't answering.";
     $("subline").textContent = "Check that the database is running, then reload the page.";
     return;
   }
-  renderHero(DATA);
-  renderChips();
-  renderStrip();
-  update();
-  renderFeed(DATA.events);
-  const run = DATA.last_run;
+  renderFeed(OV.events);
+  const run = OV.last_run;
   if (run) $("run-info").textContent = `Last update: run ${run.id} (${run.mode}), ${run.status}, ${num(run.rows_written)} records.`;
   let w = window.innerWidth;
-  window.addEventListener("resize", () => { if (Math.abs(window.innerWidth - w) > 40) { w = window.innerWidth; renderStrip(); update(); } });
+  window.addEventListener("resize", () => {
+    if (Math.abs(window.innerWidth - w) < 40) return;
+    w = window.innerWidth;
+    if (RW) { renderStrip(); update(); }
+    if (TRENDS) { Charts.pace($("pace"), TRENDS.monthly); Charts.bump($("bump"), TRENDS, (c) => openCompany(c.key), nice); }
+  });
 
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.get("award")) openAward(h.get("award"));
   else if (h.get("company")) openCompany(h.get("company"));
+  else if (h.get("state")) openState(h.get("state"));
 
   const jobs = [
-    getJSON("/api/companies").then(renderCompanies),
-    getJSON("/api/flow").then(renderFlow),
-    getJSON("/api/money").then((m) => { renderCalendar(m); renderSmall(m); }),
+    ...placeJobs(),
+    getJSON("/api/trends").then(renderTrends),
     getJSON("/api/kits").then(renderKits),
     getJSON("/api/watchlist").then(renderWatch),
   ];

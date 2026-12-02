@@ -1,45 +1,56 @@
-# Defense Contract Tracker · Hampton Roads
+# Defense Contract Tracker
 
 [![Tests](https://github.com/cox4hm/defense-contract-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/cox4hm/defense-contract-tracker/actions/workflows/tests.yml)
 
-**Which defense contracts in Hampton Roads, Virginia come up for renewal in the next two years, who holds them,
-and where does the money go?**
+**Which Defense Department contracts come up for renewal in the next two years, who holds them, where the work is
+done, and where the money is moving?**
 
 A live dashboard built on USAspending.gov, the federal government's official record of contract spending, refreshed
-automatically every day. It's built for the questions a business-development or capture team asks, written so a
-non-specialist can follow it.
+automatically every day. It covers **every DoD contract nationwide**: every contract dollar counts in the totals, the
+map, the trends and the rankings; the ~180,000 contracts of $1 million and up from the last five fiscal years are
+tracked one by one; and any company, of any size, can be looked up live. Pick a state, Hampton Roads, or work
+abroad to narrow the contract views. It's built for the questions a business-development or capture team asks,
+written so a non-specialist can follow it.
 
 **Live demo:** _add your link here_
 
-![The recompete runway: every Hampton Roads defense contract ending in the next two years, placed by month and sized by value](docs/screenshot.png)
+![The recompete runway: Defense contracts ending in the next two years, placed by month and sized by value](docs/screenshot.png)
 
 ## What it does
 
-- **The recompete runway.** Every Hampton Roads defense contract of $1 million or more that reaches its *final* end
-  date (with every option exercised) in the next two years, one circle per contract, placed by month and sized by
-  value. Filter by branch, size, how it was awarded last time, or search; the list below updates with it.
+- **The recompete runway.** Every Defense contract of $1 million or more that reaches its *final* end date (with every
+  option exercised) in the next two years, one circle per contract, placed by month and sized by value. Narrow it to a
+  state, Hampton Roads or work abroad; filter by branch, size, how it was awarded last time, or search.
+- **The recompete wave:** the same contracts added up by fiscal quarter and branch, to show the busy bidding seasons.
+- **What's happening now:** new contracts signed each month by branch, and a daily feed of contracts that were
+  extended, grew or were newly awarded, written by the database itself.
 - **Contract pages:** obligated value, ceiling with all options, current and final end dates, whether it was
   competed and how many bids it drew, small-business set-asides, pricing type, buying office and a timeline.
-- **Company profiles:** subsidiaries rolled up to their parent company, who buys from them, and what share of their
-  work comes up for renewal soon.
+- **Company profiles:** subsidiaries rolled up to their parent company, who buys from them, where the work is, new
+  contracts by year, and what share of their work comes up for renewal soon. **Look up any company** (a prime, a
+  small business, a supplier) to see every Defense contract it holds, of any size, straight from USAspending.
+- **The top 10, year by year:** how the largest contractors' ranks changed across fiscal years.
+- **Where the work is:** a map of every state's Defense contract dollars by fiscal year (press play to watch the
+  money move), with a profile for each state.
+- **Five-year trends:** each branch's spending by year, this year's running total against past years, and the kinds
+  of work that grew or shrank the most.
 - **Follow the money:** a flow diagram from the branch that buys, to the kind of work, to the company that does it.
-- **The fiscal calendar:** five years of monthly obligations on a heat grid, showing the September year-end rush.
-- **Small business:** the region's small-business share by year, the largest small-business contractors, and how
-  the ending contracts were awarded.
+- **The fiscal calendar:** monthly obligations on a heat grid, showing the September year-end rush.
+- **Small business:** small businesses' share by year, the largest small-business contractors, and how the ending
+  contracts were awarded.
 - **The kit program:** the DLA special-operational-equipment program nationwide, its prime contractors and the
   suppliers behind them.
-- **Watchlist and change feed:** follow any company across all of DoD; a daily feed of contracts that were extended,
-  grew, or were newly awarded, written by the database itself.
+- **Watchlist:** follow companies across every Defense contract.
 
 ## What this project demonstrates
 
 | Area | In this project |
 |---|---|
-| **Data engineering** | A daily pipeline over a federal API with a 90-day reporting lag: fiscal-year-chunked full loads, changes-only daily updates using the API's last-modified filter, a few thousand per-contract detail reads that resume where they left off, retries and progress logs |
+| **Data engineering** | A daily pipeline over a federal API with a 90-day reporting lag and a 50,000-row limit per search: a nationwide download split by fiscal year, buying branch and (when needed) date, that resumes where it stopped; changes-only daily updates; thousands of per-contract detail reads, biggest first; retries and progress logs |
 | **API contract testing** | The parsers are tested against real API responses saved in `tests/samples/`, plus data checks that warn when a field silently disappears |
-| **SQL and database design** | PostgreSQL views that roll subsidiaries up to parents, triggers that record history the source doesn't keep, fiscal-year and reporting-lag functions, bulk upserts |
+| **SQL and database design** | PostgreSQL materialized views that roll subsidiaries up to parents across ~200,000 contracts, triggers that record history the source doesn't keep, fiscal-year and reporting-lag functions, bulk upserts, schema upgrades applied on start |
 | **Backend** | A Flask JSON API and a token-protected admin page for the watchlist and settings |
-| **Data visualization** | Hand-built SVG with no chart library: a beeswarm timeline, a Sankey flow diagram, a calendar heat map; a colorblind-safe palette checked with a validator; light and dark modes |
+| **Data visualization** | Hand-built SVG with no chart library: a beeswarm timeline, stacked quarterly columns, a tile map, a rank (bump) chart, small multiples, a running-total chart, a Sankey flow and a calendar heat map; animated transitions that respect reduced-motion settings; a colorblind-safe palette checked with a validator; light and dark modes |
 | **Product thinking** | Built around one question a capture team asks first ("what's coming up for re-bid?"), with honest caveats on the page |
 | **Operations** | Docker Compose, systemd timers on Ubuntu, a scheduler that catches up after the laptop sleeps, unit tests in GitHub Actions |
 | **Domain knowledge** | Federal fiscal years, obligations vs. outlays, option periods, extent competed, set-aside programs, NAICS and PSC codes |
@@ -62,19 +73,24 @@ flowchart LR
 
 ## Run it
 
-You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows, macOS or Linux).
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows, macOS or Linux). In PowerShell:
 
-```bash
+```powershell
 git clone https://github.com/cox4hm/defense-contract-tracker.git
 cd defense-contract-tracker
 docker compose up -d --build
+docker compose logs -f scheduler      # watch the first load (Ctrl+C stops watching, not the load)
 ```
 
-Open **http://localhost:8001**. The first load downloads every Hampton Roads contract of $1 million or more from the
-last five fiscal years (a few minutes), then reads each upcoming contract's own page for its options and competition
-details. That part takes 30 to 60 minutes; the dashboard works throughout and sharpens as pages arrive. Watch it with
-`docker compose logs -f scheduler`. After that, a daily update downloads only what changed. To set an admin password,
-create a `.env` file with `ADMIN_TOKEN=something-long` before starting.
+Open **http://localhost:8001**. The first nationwide download takes one to two hours (about 4,000 pages from
+USAspending); the page fills in as it goes, and an interrupted download picks up where it stopped. Then it reads the
+upcoming contracts' own pages for options and competition details, biggest first, over the next day or so. After
+that, a daily update downloads only what changed. To set an admin password, create a `.env` file with
+`ADMIN_TOKEN=something-long` before starting. To put it on the web with a public link, see
+[docs/hosting.md](docs/hosting.md).
+
+**Upgrading from the Hampton Roads version:** `git pull`, then `docker compose up -d --build`. The database updates
+itself when the scheduler starts, keeps what it can, and downloads the nationwide data.
 
 <details>
 <summary>Other ways to run it, and everyday commands</summary>
@@ -117,9 +133,9 @@ bash deploy/update.sh                         # after pulling a new version
 
 | Step | What it downloads | How often |
 |---|---|---|
-| `awards` | Every DoD contract of $1M+ performed in the 14 Hampton Roads cities and counties, five fiscal years | All of it weekly; only what changed (last-modified filter) on other days |
-| `details` | Each upcoming contract's own page: options and final end date, ceiling, extent competed, bids, set-aside, pricing, parent company, business size | New and changed contracts only; resumes where it left off |
-| `totals` | Monthly and yearly totals (including the many small orders), and breakdowns by branch, industry, product, city and company | Daily |
+| `awards` | Every DoD contract of $1M+ nationwide with activity in the last five fiscal years, split by fiscal year and branch to stay under the API's 50,000-row limit | All of it monthly (resumable); only what changed (last-modified filter) on other days |
+| `details` | Each upcoming contract's own page ($5M and up, a setting): options and final end date, ceiling, extent competed, bids, set-aside, pricing, parent company, business size | New and changed contracts only, biggest first; resumes where it left off |
+| `totals` | Monthly and yearly totals of every DoD contract dollar (including the millions of small orders), and breakdowns by branch, industry, product, state and company for seven fiscal years | Daily |
 | `kits` | The DLA kit program's master contracts (order counts and totals from each one's page), their largest orders, and subcontracts reported on those orders | Daily |
 | `watchlist` | Every DoD contract for each company on the watchlist | Daily |
 
@@ -161,24 +177,29 @@ runway even if its current period ends next month. Until its page has been read,
   `fy_totals`, `category_totals`, `companies` and `company_awards` (watchlist), `subawards`, `events`, `settings`,
   `localities`, `fetch_runs`.
 - **Views** (`03_views.sql`): `v_company_awards` adds branch, parent roll-up, final end date and competition flags
-  to every contract; `v_runway` is the recompete window; `v_companies` rolls everything up per company;
-  `headline()` returns the numbers in the page title.
+  to every contract; `mv_scope` materializes that for the ~200,000 tracked contracts (refreshed after each update) so
+  nationwide queries stay fast; `v_runway` is the recompete window; `headline()` returns the numbers in the page title.
 - **Triggers** (`02_functions.sql`) compare each update with the stored row and log contracts that were extended,
   grew, or are newly awarded. History only starts after the first complete load, so loading five years of data
   doesn't flood the feed.
 
 ### Visual design
 
-The palette comes from a nautical chart of Hampton Roads: chart-paper background, deep-water ink, shallow-water blue
+The palette comes from a nautical chart (the project started with Hampton Roads): chart-paper background, deep-water ink, shallow-water blue
 for highlights, and chart magenta used for one thing only, the "today" line in every time-based view. Type is
 Barlow, a typeface inspired by highway and signage lettering. Data colors are a colorblind-safe palette checked with a
 validator, and every colored mark also carries a text label. Light and dark modes are designed separately.
 
 ## Decisions and trade-offs
 
-- **$1 million floor.** Hampton Roads has about 165,000 DoD contract awards in two years, mostly small purchase orders.
-  Storing every one would slow every query for little insight, so contracts under $1M count in the totals and
-  breakdowns (which USAspending adds up for us) but aren't stored one by one. The floor is a setting.
+- **Every dollar, but not every order one by one.** DoD signs about four million contract awards a year, nearly all
+  small purchase orders; about 90,000 a year are $1 million or more. Storing 20 million small orders would need
+  USAspending's bulk files and a far bigger server for little extra insight, so every dollar counts in the totals,
+  map, trends and rankings (USAspending adds those up), the $1M-and-up contracts are stored one by one, and any
+  company can be looked up live for all of its contracts. The floor is a setting.
+- **The 50,000-row limit.** A USAspending search can only be paged through its first 50,000 results (and its "has
+  next page" flag turns false at 10,000, even when there are more). The loader asks how big each search is first, and
+  splits anything too big: by buying branch, then in half by date, until every piece fits.
 - **Contract pages are read one at a time.** Competition, options and parent company are only on each contract's own
   page. The loader reads them for upcoming contracts, biggest first, a capped number per run, and picks up where it
   left off, so the first load is slow but every later day reads only a handful.
@@ -201,7 +222,7 @@ was also run end to end against a fake API built from those real responses.
 
 - DoD contract data is published about 90 days late, so a contract shown as ending may already have been extended,
   and recent months are incomplete.
-- "Hampton Roads" is defined by where the work is performed, not where the company is based.
+- Places (states, Hampton Roads, abroad) are defined by where the work is performed, not where the company is based.
 - Company roll-ups depend on how companies register; a few may be split or merged imperfectly.
 - This is an educational project, not an official source for bid decisions.
 
@@ -209,7 +230,6 @@ was also run end to end against a fake API built from those real responses.
 
 - Link upcoming recompetes to SAM.gov opportunity notices (needs a SAM.gov API key).
 - Email or Slack alerts for watchlist companies.
-- Other regions: the locality list is a table, so any set of counties works.
 - Forecast the September rush from prior years.
 
 ## Project layout
@@ -221,15 +241,18 @@ defense-contract-tracker/
 │   ├── db.py            psycopg2 helpers
 │   ├── usaspending.py   USAspending client + parsing
 │   ├── loader.py        daily ETL (CLI)
+│   ├── migrate.py       applies db/init on start (database upgrades)
 │   ├── scheduler.py     daily loop for Docker
-│   ├── web.py           Flask app: dashboard, JSON API, admin
+│   ├── queries.py       what the dashboard asks the database
+│   ├── web.py           Flask app: dashboard, JSON API, live company lookup, admin
 │   ├── templates/       HTML
-│   └── static/          app.js, viz.js (no-library charts), style.css
-├── db/init/             01 schema · 02 functions/triggers · 03 views · 04 seed
+│   └── static/          app.js, charts.js and viz.js (no-library charts), style.css
+├── db/init/             01 schema · 02 functions/triggers · 03 views · 04 seed · 05 nationwide upgrade
 ├── db/demo_queries.sql
-├── deploy/              setup_ubuntu.sh, update.sh, systemd units, crontab example
+├── deploy/              Caddyfile (hosting), setup_ubuntu.sh, update.sh, systemd units
 ├── tests/               unit tests + real API samples (no network or database needed)
-└── Dockerfile, docker-compose.yml, requirements.txt, .env.example
+├── docs/hosting.md      a public link on Azure
+└── Dockerfile, docker-compose.yml, docker-compose.prod.yml, requirements.txt, .env.example
 ```
 
 ## About
