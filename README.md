@@ -272,10 +272,12 @@ defense-contract-tracker/
 
 Built by **Harper Cox**, Integrated Science and Technology (biotechnology concentration), James Madison University.
 One of a series of public-data dashboards; see also the
-[Biotech Pipeline Radar](https://github.com/cox4hm/biotech-pipeline-radar).
+[Biotech Pipeline Radar](https://github.com/cox4hm/biotech-pipeline-radar) and the
+[Credit Stress Tracker](https://github.com/cox4hm/credit-stress-tracker).
 
-- LinkedIn: _add your link_
-- Email: _add your email_
+- Portfolio: [cox4hm.github.io](https://cox4hm.github.io)
+- LinkedIn: [linkedin.com/in/harper-cox-41a78b327](https://www.linkedin.com/in/harper-cox-41a78b327/)
+- Email: [harpercox@icloud.com](mailto:harpercox@icloud.com)
 
 Data: [USAspending.gov](https://www.usaspending.gov) (U.S. Department of the Treasury). Code released under the MIT
 License.
