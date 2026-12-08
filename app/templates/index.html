@@ -32,6 +32,7 @@
       <a href="#small">Small business</a>
       <a href="#kits">Kit program</a>
       <a href="#buyers">Find buyers</a>
+      <a href="#how">How it works</a>
       <a href="#about">About</a>
     </nav>
   </div>
@@ -40,6 +41,20 @@
 <main>
   <section class="hero">
     <div class="wrap">
+      <div class="why">
+        <p class="why-problem">Thousands of companies sell to the military, but the government's spending records make it
+          hard to see who buys what, or when a contract is about to be bid again. This tracker reads every Defense
+          Department contract each morning and answers three questions.</p>
+        <ul class="why-q">
+          <li><a href="#runway"><b>What's coming up for renewal?</b><span>Contracts that reach their final end date in the
+            next two years.</span></a></li>
+          <li><a href="#companies"><b>Who holds the work?</b><span>The largest contractors, plus a lookup for any
+            company.</span></a></li>
+          <li><a href="#buyers"><b>Who buys what I sell?</b><span>The military offices buying a product, and who sells it
+            to them now.</span></a></li>
+        </ul>
+        <p class="why-more"><a href="#how">How it works, how it has changed, and where it stands</a></p>
+      </div>
       <label class="place-pick">Showing
         <select id="f-place" aria-label="Where the work is performed"><option value="">All of the US (and abroad)</option></select></label>
       <h1 id="headline">Loading Defense contracts…</h1>
@@ -327,6 +342,59 @@
     </div>
   </section>
 
+  <section class="band" id="how" aria-labelledby="how-h">
+    <div class="wrap">
+      <h2 id="how-h">How it works</h2>
+      <p class="intro">Two paths feed this page: a download every morning, and live questions when you search. Pick a
+        path, then pick a step to see what it does.</p>
+      <div class="filters">
+        <span class="seg" id="how-route" role="group" aria-label="Which path">
+          <button type="button" data-v="daily" aria-pressed="true">Every morning</button>
+          <button type="button" data-v="live" aria-pressed="false">When you search</button>
+        </span>
+      </div>
+      <ol class="pipe" id="pipe"></ol>
+      <div class="pipe-detail" id="pipe-detail" aria-live="polite"></div>
+
+      <div class="cols how-cols">
+        <div class="c7">
+          <h3>How it evolved</h3>
+          <ol class="evo">
+            <li><time datetime="2026-11-20">Nov 20, 2026</time>
+              <b>First version: Hampton Roads only</b>
+              <span>Contracts ending soon, company profiles and a money-flow chart for the region's military work.
+                I started with the region I know best.</span></li>
+            <li><time datetime="2026-12-01">Dec 1, 2026</time>
+              <b>Went nationwide</b>
+              <span>Every Defense contract in the country, a state picker, the map, five-year trends and a live lookup for any
+                company. A seller in Hampton Roads also sells to buyers in other states, so a local view left most of them out.</span></li>
+            <li><time datetime="2026-12-01">Dec 1, 2026</time>
+              <b>Added Find buyers</b>
+              <span>Pick a product group and see which offices buy it, who sells it to them now and which contracts end
+                next. It's the first question a salesperson asks, and the rest of the site didn't answer it directly.</span></li>
+            <li><time datetime="2026-12">Dec 2026</time>
+              <b>Went live on the web</b>
+              <span>Moved from my laptop to a server on Azure with HTTPS, updating itself every morning.</span></li>
+          </ol>
+        </div>
+        <div class="c5">
+          <h3>Where it stands</h3>
+          <dl class="stand">
+            <dt>Working now</dt>
+            <dd id="stand-now">Live, updating every morning from USAspending.gov. Find buyers searches contracts of every size.</dd>
+            <dt>Known limits</dt>
+            <dd>Contracts are published about 90 days after signing, so the newest months look small. Some final end dates
+              are estimates until a contract's own page has been read. Find buyers asks USAspending live, so a new search can
+              take several seconds.</dd>
+            <dt>Next</dt>
+            <dd>Email alerts when a contract you follow is about to end, and lower-cost hosting before my student cloud
+              credit runs out.</dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="band" id="about" aria-labelledby="about-h">
     <div class="wrap">
       <h2 id="about-h">About the data</h2>
@@ -352,15 +420,6 @@
         <p><b>Companies</b> are grouped by parent company when USAspending lists one, and by name otherwise. This is an
           educational project and not an official source for bid decisions.</p>
         <p class="muted" id="run-info"></p>
-      </div>
-      <div class="howbuilt" aria-labelledby="built-h">
-        <h3 id="built-h">How it's built</h3>
-        <ol>
-        <li><b>Download</b><span>Every morning a scheduler pulls new and changed Defense contracts from the USAspending.gov API, splitting big searches to get past its 50,000-row limit.</span></li>
-        <li><b>Store</b><span>PostgreSQL keeps every contract. Triggers record what changed, and materialized views pre-compute the rankings, the map and the trends.</span></li>
-        <li><b>Serve</b><span>A Flask API answers each chart. Company lookups and Find buyers ask USAspending live and keep the answer for a day.</span></li>
-        <li><b>Draw</b><span>Every chart is hand-built SVG, with no chart library. It all runs in Docker on one small Azure server, with HTTPS from Caddy.</span></li>
-        </ol>
       </div>
     </div>
   </section>

@@ -1147,6 +1147,85 @@ async function wireBuyers() {
   io.observe($("buyers"));
 }
 
+/* ------------------------------------------------------------------ how it works */
+const PIPES = {
+  daily: [
+    { name: "USAspending.gov", tag: "The source",
+      what: "The federal government's official record of contract spending. Every Defense contract action is published here, about 90 days after it's signed.",
+      tech: "Public REST API" },
+    { name: "Morning download", tag: "Every day",
+      what: "A scheduler wakes up each morning and asks for every Defense contract that's new or has changed. The API returns at most 50,000 rows per search, so big searches are split by buying branch and by date until each piece fits.",
+      tech: "Python, requests", fact: (o) => o && o.last_run
+        ? `Last run finished ${fullDate(o.last_run.finished_at)} and wrote ${num(o.last_run.rows_written)} records.` : "" },
+    { name: "Database", tag: "Keeps everything",
+      what: "PostgreSQL stores every contract. Triggers note when a contract is extended or grows, which feeds \"What changed.\" Views worked out ahead of time keep the rankings, map and trends fast.",
+      tech: "PostgreSQL: triggers, materialized views", fact: (o) => o && o.headline
+        ? `Covering ${num(o.headline.scope_awards)} Defense contracts.` + (Number(o.headline.details_pending)
+          ? ` Still reading ${num(o.headline.details_pending)} contract pages for their final end dates.` : "") : "" },
+    { name: "API", tag: "Answers the page",
+      what: "A small web app answers each chart with its own request, so the page fills in piece by piece instead of waiting for everything.",
+      tech: "Flask and gunicorn in Docker, on an Azure server, with HTTPS from Caddy" },
+    { name: "This page", tag: "What you see",
+      what: "Every chart is drawn with hand-written code, with no chart library, so each one shows exactly what it needs to.",
+      tech: "JavaScript and SVG" },
+  ],
+  live: [
+    { name: "You search", tag: "Find buyers or a company",
+      what: "You look up any company, or pick a product group in Find buyers.",
+      tech: "JavaScript" },
+    { name: "API", tag: "Checks first",
+      what: "The web app checks whether anyone asked the same question in the last 24 hours. If so, the answer comes back right away.",
+      tech: "Flask" },
+    { name: "USAspending.gov, live", tag: "Asks the source",
+      what: "If not, it asks USAspending directly. Find buyers sends several requests at the same time to keep the wait short, then looks up the names of the buying offices.",
+      tech: "Python thread pool" },
+    { name: "Saved for a day", tag: "Remembers",
+      what: "The answer is saved in the database for 24 hours, so the next person who asks gets it instantly.",
+      tech: "PostgreSQL (JSON)" },
+    { name: "Results", tag: "Back to you",
+      what: "Offices, sellers and the contracts ending next come back as tables and charts, and you can download them as spreadsheets.",
+      tech: "SVG charts, CSV downloads" },
+  ],
+};
+
+const HOW = { route: "daily", pick: 0, wired: false };
+function renderHow(o) {
+  const pipe = $("pipe"), detail = $("pipe-detail");
+  if (!pipe) return;
+  const show = () => {
+    const { route, pick } = HOW;
+    const steps = PIPES[route];
+    pipe.dataset.route = route;
+    pipe.replaceChildren(...steps.map((s, i) => el("li", {},
+      el("button", { type: "button", class: "pipe-step", "aria-pressed": String(i === pick),
+                     onclick: () => { HOW.pick = i; show(); pipe.querySelectorAll("button")[i].focus(); } },
+        el("span", { class: "pipe-n", text: String(i + 1) }),
+        el("b", { text: s.name }),
+        el("small", { text: s.tag })))));
+    const s = steps[pick];
+    const fact = s.fact ? s.fact(o) : "";
+    detail.replaceChildren(...[
+      el("h3", { text: `${pick + 1}. ${s.name}` }),
+      el("p", { text: s.what }),
+      fact ? el("p", { class: "pipe-fact", text: fact }) : null,
+      el("p", { class: "muted small" }, el("b", { text: "Built with: " }), s.tech)].filter(Boolean));
+  };
+  HOW.show = show;
+  if (!HOW.wired) {
+    HOW.wired = true;
+    $("how-route").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      HOW.route = b.dataset.v; HOW.pick = 0;
+      $("how-route").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      HOW.show();
+    }));
+  }
+  show();
+  if (o && o.headline && o.last_run) {
+    $("stand-now").textContent = `Live, updating every morning from USAspending.gov: ${num(o.headline.scope_awards)} Defense ` +
+      `contracts as of ${fullDate(o.last_run.finished_at)}. Find buyers searches contracts of every size.`;
+  }
+}
+
 async function main() {
   wireFilters();
   wireSearch();
@@ -1156,8 +1235,10 @@ async function main() {
   branchKey($("new-key"));
   drawer().addEventListener("close", () => history.replaceState(null, "", location.pathname + location.search));
   drawer().addEventListener("click", (e) => { if (e.target === drawer()) drawer().close(); });
+  renderHow(null);
   try {
     await loadPlace();
+    renderHow(OV);
   } catch (e) {
     console.error(e);
     $("headline").textContent = "The data service isn't answering.";
